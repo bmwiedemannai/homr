@@ -1,0 +1,150 @@
+"""
+The layout of a page as homr found it, for programs which work with the result:
+which staffs form a system, where their lines and the barlines are, and which
+MusicXML file holds which systems.
+
+Two things are decided here, both only when the layout is asked for (--write-layout):
+
+- Systems are taken from the print: the staffs of a system are joined by a line at
+  their left end, staffs of different systems are not. homr otherwise guesses systems
+  from braces, brackets and the spacing on the page.
+- A page whose systems don't fit into one set of parts (three staffs in the first
+  system, two in the others, and no way to tell which staff is hidden) is not forced
+  into one part. It is read in sections of systems which do fit, one MusicXML file
+  each, and whoever puts them together knows more about the piece than homr does.
+"""
+
+import json
+
+import numpy as np
+
+from homr.bounding_boxes import RotatedBoundingBox
+from homr.model import MultiStaff, Staff
+from homr.simple_logging import eprint
+from homr.type_definitions import NDArray
+
+MIN_INK_CONTRAST = 40
+JOINED_SHARE_OF_ROWS = 0.95
+
+
+def _ink(region: NDArray) -> NDArray:
+    """Mask (0/255) of what is printed in a piece of the page. The cut is nearer to the
+    paper than to the darkest ink, so that thin strokes a scanner turned grey still count."""
+    if region.size == 0:
+        return np.zeros((1, 1), np.uint8)
+    paper, darkest = float(np.median(region)), float(region.min())
+    if paper - darkest < MIN_INK_CONTRAST:  # nothing printed here
+        return np.zeros(region.shape, np.uint8)
+    return (region < paper - 0.3 * (paper - darkest)).astype(np.uint8) * 255
+
+
+def are_joined(image: NDArray, upper: Staff, lower: Staff) -> bool:
+    """Do two staffs belong to one system? Then a line joins them at their left end."""
+    a, b = upper.grid[0], lower.grid[0]
+    unit = (a.y[4] - a.y[0]) / 4
+    x = int(max(a.x, b.x))
+    gap = image[
+        int(a.y[-1] + unit / 2) : int(b.y[0] - unit / 2),
+        max(int(x - 1.5 * unit), 0) : int(x + 1.5 * unit),
+    ]
+    if gap.ndim > 2:  # noqa: PLR2004
+        gap = gap.min(axis=2)
+    return gap.size > 0 and float(_ink(gap).any(axis=1).mean()) > JOINED_SHARE_OF_ROWS
+
+
+def regroup_by_system_line(image: NDArray, systems: list[MultiStaff]) -> list[MultiStaff]:
+    """Systems as the line at the left end of the staffs shows them."""
+    staffs = sorted((staff for row in systems for staff in row.staffs), key=lambda s: s.min_y)
+    connections = {id(staff): row.connections for row in systems for staff in row.staffs}
+    groups: list[list[Staff]] = []
+    for staff in staffs:
+        if groups and are_joined(image, groups[-1][-1], staff):
+            groups[-1].append(staff)
+        else:
+            groups.append([staff])
+    before = [len(row.staffs) for row in systems]
+    after = [len(group) for group in groups]
+    if before != after:
+        eprint("Systems by the line which joins their staffs:", after, "instead of", before)
+    result = []
+    for group in groups:
+        seen: list[RotatedBoundingBox] = []
+        for staff in group:
+            seen.extend(c for c in connections.get(id(staff), []) if c not in seen)
+        result.append(MultiStaff(group, seen))
+    return result
+
+
+def split_into_sections(systems: list[MultiStaff]) -> list[list[MultiStaff]]:
+    """Runs of systems which can be read as one set of parts."""
+    from homr.staff_parsing import _assign_parts  # noqa: PLC0415
+
+    def fits(run: list[MultiStaff]) -> bool:
+        return len({len(row.staffs) for row in run}) == 1 or _assign_parts(run) is not None
+
+    sections: list[list[MultiStaff]] = []
+    for row in systems:
+        if sections and fits([*sections[-1], row]):
+            sections[-1].append(row)
+        else:
+            sections.append([row])
+    if len(sections) > 1:
+        eprint("The layout changes on the page, sections of", [len(s) for s in sections], "systems")
+    return sections
+
+
+def describe(  # type: ignore[no-untyped-def]
+    sections: list[list[MultiStaff]],
+    files: list[str],
+    bar_lines: list[RotatedBoundingBox],
+    to_input,
+) -> dict[str, object]:
+    """The layout in pixels of the image which was given to homr."""
+
+    def point(x: float, y: float) -> list[int]:
+        px, py = to_input((float(x), float(y)))
+        return [round(px), round(py)]
+
+    systems = []
+    section_list = []
+    for file, section in zip(files, sections, strict=True):
+        section_list.append({"file": file, "systems": []})
+        for row in section:
+            staffs = []
+            for unit, staff in enumerate(row.staffs):
+                lines_per_staff = 5
+                for first in range(0, len(staff.grid[0].y), lines_per_staff):
+                    # the five lines of one staff, sampled along the staff
+                    lines = [
+                        [point(p.x, p.y[first + k]) for p in staff.grid]
+                        for k in range(lines_per_staff)
+                    ]
+                    staffs.append(
+                        {
+                            "unit": unit,
+                            "grand": bool(staff.is_grandstaff),
+                            "space": round(
+                                abs(lines[4][0][1] - lines[0][0][1]) / 4, 2
+                            ),
+                            "lines": lines,
+                        }
+                    )
+            top = min(staff.min_y for staff in row.staffs)
+            bottom = max(staff.max_y for staff in row.staffs)
+            left = min(staff.min_x for staff in row.staffs)
+            right = max(staff.max_x for staff in row.staffs)
+            bars = []
+            for bar in bar_lines:
+                x, y = bar.center
+                if top <= y <= bottom and left - 1 <= x <= right + 1:
+                    half = max(bar.size) / 2
+                    bars.append([*point(x, y - half), point(x, y + half)[1]])
+            section_list[-1]["systems"].append(len(systems))  # type: ignore[attr-defined]
+            systems.append({"staffs": staffs, "barlines": sorted(bars)})
+    return {"version": 1, "sections": section_list, "systems": systems}
+
+
+def write(path: str, layout: dict[str, object]) -> None:
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(layout, f, sort_keys=True, separators=(",", ":"))
+        f.write("\n")

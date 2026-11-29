@@ -334,6 +334,7 @@ def parse_staffs(
     config: Config,
     selected_staff: int = -1,
     page_to_input_image: PointMapping = identity,
+    all_staffs: list[MultiStaff] | None = None,
 ) -> list[list[EncodedSymbol]]:
     """
     Dewarps each staff and then runs it through an algorithm which extracts
@@ -359,7 +360,8 @@ def parse_staffs(
     layout = next(_layout(row) for row in staffs if len(row.staffs) == number_of_voices)
     i = 0
     results: dict[tuple[int, int], list[EncodedSymbol]] = {}
-    regions = StaffRegions(staffs)
+    # staffs of the page which are not read here still limit how far a staff image reaches
+    regions = StaffRegions(all_staffs if all_staffs is not None else staffs)
     for voice in range(number_of_voices):
         for staff_index, row in enumerate(staffs):
             if voice not in parts[staff_index]:

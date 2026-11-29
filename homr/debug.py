@@ -5,7 +5,7 @@ from itertools import chain
 
 import cv2
 
-from homr.bounding_boxes import DebugDrawable
+from homr.bounding_boxes import DebugDrawable, RotatedBoundingBox
 from homr.type_definitions import NDArray
 
 
@@ -17,6 +17,8 @@ class Debug:
         self.dir_name = os.path.dirname(filename)
         self.base_filename = os.path.join(self.dir_name, filename.split("/")[-1].split(".")[0])
         self.debug = debug
+        # the barlines of the page, kept for the layout file
+        self.bar_lines: list[RotatedBoundingBox] = []
         self.colors = [
             (0, 255, 0),
             (0, 0, 255),

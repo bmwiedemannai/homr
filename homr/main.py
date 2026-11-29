@@ -47,6 +47,7 @@ from homr.staff_detection import (
     make_lines_stronger,
 )
 from homr.staff_parsing import parse_staffs
+from homr import layout
 from homr.staff_position_save_load import load_staff_positions, save_staff_positions
 from homr.system_repair import repair_systems
 from homr.title_detection import detect_title, download_ocr_weights
@@ -184,6 +185,8 @@ class ProcessingConfig:
     # Only helps across many images (slow one-time MLProgram compile).
     coreml_encoder: bool
     title_detection: bool
+    # --write-layout: systems by the line which joins their staffs, sections, <name>.layout.json
+    write_layout: bool = False
 
 
 def process_image(
@@ -219,29 +222,44 @@ def process_image(
             )
         debug_cleanup = debug
         multi_staffs = repair_systems(debug, multi_staffs)
+        sections = [multi_staffs]
+        if config.write_layout:
+            multi_staffs = layout.regroup_by_system_line(image, multi_staffs)
+            sections = layout.split_into_sections(multi_staffs)
 
         transformer_config = Config()
         transformer_config.use_gpu_inference = config.transformer_use_gpu
         transformer_config.use_coreml_encoder = config.coreml_encoder
 
-        result_staffs = parse_staffs(
-            debug,
-            multi_staffs,
-            image,
-            selected_staff=config.selected_staff,
-            config=transformer_config,
-            page_to_input_image=to_input_image,
-        )
-
         if not config.read_staff_positions:
             title = title_future.result(60)
         eprint("Found title:", title)
 
-        eprint("Writing XML", result_staffs)
-        xml = generate_xml(xml_generator_args, result_staffs, title)
-        ET.ElementTree(xml).write(xml_file, encoding="unicode", xml_declaration=True)
-
-        eprint("Finished parsing " + str(len(result_staffs)) + " staves")
+        # one MusicXML file per section: <name>.musicxml, <name>.2.musicxml, ...
+        section_files = []
+        for number, section in enumerate(sections, 1):
+            result_staffs = parse_staffs(
+                debug,
+                section,
+                image,
+                selected_staff=config.selected_staff,
+                config=transformer_config,
+                page_to_input_image=to_input_image,
+                all_staffs=multi_staffs,
+            )
+            eprint("Writing XML", result_staffs)
+            xml = generate_xml(xml_generator_args, result_staffs, title)
+            section_file = (
+                xml_file if number == 1 else replace_extension(image_path, f".{number}.musicxml")
+            )
+            ET.ElementTree(xml).write(section_file, encoding="unicode", xml_declaration=True)
+            section_files.append(os.path.basename(section_file))
+            eprint("Finished parsing " + str(len(result_staffs)) + " staves")
+        if config.write_layout:
+            layout.write(
+                replace_extension(image_path, ".layout.json"),
+                layout.describe(sections, section_files, debug.bar_lines, to_input_image),
+            )
         teaser_file = replace_extension(image_path, "_teaser.png")
         if config.write_staff_positions:
             staff_position_files = replace_extension(image_path, ".txt")
@@ -296,6 +314,7 @@ def detect_staffs_in_image(
     ]
     bar_line_boxes = detect_bar_lines(bar_lines_or_rests, average_note_head_height)
     debug.write_bounding_boxes_alternating_colors("bar_lines", bar_line_boxes)
+    debug.bar_lines = bar_line_boxes  # kept for the layout file
     eprint("Found " + str(len(bar_line_boxes)) + " bar lines")
 
     debug.write_bounding_boxes(
@@ -458,6 +477,13 @@ def main() -> None:
         help="Writes the position of all detected staffs to a txt file.",
     )
     parser.add_argument(
+        "--write-layout",
+        action="store_true",
+        help="Takes the systems from the line which joins their staffs, reads a page whose "
+        "systems don't fit into one set of parts in sections (<name>.2.musicxml, ...) and "
+        "writes staffs, barlines and sections to <name>.layout.json.",
+    )
+    parser.add_argument(
         "--read-staff-positions",
         action="store_true",
         help="Reads the position of all staffs from a txt file instead"
@@ -516,6 +542,7 @@ def main() -> None:
         segnet_use_gpu,
         coreml_encoder,
         not args.no_title,
+        args.write_layout,
     )
 
     xml_generator_args = XmlGeneratorArguments(
