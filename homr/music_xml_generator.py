@@ -141,6 +141,8 @@ def build_part(
     convert_ties(part)
     add_stems(part)
     _remove_position_attributes(part)
+    _merge_adjacent_attributes(part)
+    _order_children(part)
     return part
 
 
@@ -554,6 +556,42 @@ def _is_second_voice(note: ET.Element) -> bool:
 def _remove_position_attributes(part: ET.Element) -> None:
     for note in part.iter("note"):
         note.attrib.pop(_POSITION_ATTRIBUTE, None)
+
+
+def _merge_adjacent_attributes(part: ET.Element) -> None:
+    """
+    A clef opens a second attributes element. Where nothing stands between the two,
+    they are one set of attributes: musicxml2ly (LilyPond 2.24) otherwise gives the
+    clef of the lower staff to every voice of a two-staff part.
+    """
+    for measure in part.findall("measure"):
+        previous: ET.Element | None = None
+        for child in list(measure):
+            if child.tag == "attributes" and previous is not None:
+                previous.extend(list(child))
+                measure.remove(child)
+            else:
+                previous = child if child.tag == "attributes" else None
+
+
+# The MusicXML schema fixes the order of children. Most programs read any order,
+# Finale and the schema validation do not.
+_CHILD_ORDER = {
+    "note": "grace cue chord pitch unpitched rest duration tie instrument footnote level "
+    "voice type dot accidental time-modification stem notehead notehead-text staff beam "
+    "notations lyric play listen",
+    "pitch": "step alter octave",
+    "attributes": "footnote level divisions key time staves part-symbol instruments clef "
+    "staff-details transpose for-part directive measure-style",
+}
+
+
+def _order_children(part: ET.Element) -> None:
+    for tag, order in _CHILD_ORDER.items():
+        rank = {name: i for i, name in enumerate(order.split())}
+        for element in part.iter(tag):
+            # stable: equal elements and comments (the image positions) keep their order
+            element[:] = sorted(element, key=lambda child: rank.get(child.tag, len(rank)))
 
 
 def add_stems(part: ET.Element) -> None:
