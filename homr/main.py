@@ -472,6 +472,13 @@ def main() -> None:
         "--output-tempo", type=int, help="Adds a tempo to the musicxml with the given bpm"
     )
     parser.add_argument(
+        "--output-barline-checks",
+        action="store_true",
+        help="Adds to every double barline and repeat of the musicxml how sure the reading is, "
+        "as a comment in its barline element: <!-- check: pr=0.62 --> is the probability "
+        "the decoder gave its choice.",
+    )
+    parser.add_argument(
         "--write-staff-positions",
         action="store_true",
         help="Writes the position of all detected staffs to a txt file.",
@@ -546,7 +553,10 @@ def main() -> None:
     )
 
     xml_generator_args = XmlGeneratorArguments(
-        args.output_large_page, args.output_metronome, args.output_tempo
+        args.output_large_page,
+        args.output_metronome,
+        args.output_tempo,
+        args.output_barline_checks,
     )
     if args.debug:
         eprint(f"Using Log Level {2} for OnnxRuntime")

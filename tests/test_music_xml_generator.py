@@ -1020,3 +1020,32 @@ barline . . . . ."""
         xml = generate_xml(XmlGeneratorArguments(), [read_token_lines(tokens.splitlines())], "")
         beats = [t.findtext("beats") for t in xml.iter("time")]
         self.assertEqual(beats, ["4", "2", "4", "4"])
+
+    def test_barline_checks_are_written_on_request_only(self) -> None:
+        """A double barline or repeat carries the decoder's probability, a plain one has no element."""
+        tokens = """clef_G2 _ _ _ _ upper
+note_1 C4 _ _ _ upper
+barline . . . . .
+note_1 C4 _ _ _ upper
+doublebarline . . . . .
+note_1 C4 _ _ _ upper
+repeatEnd . . . . .
+note_1 C4 _ _ _ upper
+bolddoublebarline . . . . ."""
+        symbols = read_token_lines(tokens.splitlines())
+        barlines = [s for s in symbols if not s.rhythm.startswith(("clef", "note"))]
+        for symbol, pr in zip(barlines, [0.9, 0.62, 0.8, 1.0], strict=True):
+            symbol.check["pr"] = pr
+
+        def comments(xml: ET.Element) -> list[list[str]]:
+            return [[c.text or "" for c in b if c.tag is ET.Comment] for b in xml.iter("barline")]
+
+        plain = generate_xml(XmlGeneratorArguments(), [symbols], "")
+        self.assertEqual(comments(plain), [[], [], []])
+        checked = generate_xml(XmlGeneratorArguments(barline_checks=True), [symbols], "")
+        self.assertEqual(comments(checked), [[" check: pr=0.62 "], [" check: pr=0.8 "], [" check: pr=1.0 "]])
+        self.assertEqual([b.findtext("bar-style") for b in checked.iter("barline")], ["light-light", None, "heavy-heavy"])
+        # a barline which was not read from the print has nothing to say
+        barlines[1].check.clear()
+        checked = generate_xml(XmlGeneratorArguments(barline_checks=True), [symbols], "")
+        self.assertEqual(comments(checked)[0], [])

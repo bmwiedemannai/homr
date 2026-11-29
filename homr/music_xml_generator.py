@@ -94,11 +94,17 @@ class SymbolChord:
 
 class XmlGeneratorArguments:
     def __init__(
-        self, large_page: bool | None = None, metronome: int | None = None, tempo: int | None = None
+        self,
+        large_page: bool | None = None,
+        metronome: int | None = None,
+        tempo: int | None = None,
+        barline_checks: bool = False,
     ):
         self.large_page = large_page
         self.metronome = metronome
         self.tempo = tempo
+        # --output-barline-checks: how sure the decoder was of a double barline or repeat
+        self.barline_checks = barline_checks
 
 
 def build_identification() -> ET.Element:
@@ -179,6 +185,10 @@ def build_measures(
             measures.append(measure)
         rest_measures = 0
 
+    def check_barline(barline: ET.Element, symbol: EncodedSymbol) -> None:
+        if args.barline_checks:
+            build_barline_check(symbol, barline)
+
     groups = split_mixed_chords(add_tuplet_start_stop(group_into_chords(voice)))
     division, nominators = find_division_and_time_signature_nominators(groups)
     state = ConversionState(division, nominators[0])
@@ -244,6 +254,7 @@ def build_measures(
             if rhythm != "barline":
                 barline = build_or_get_barline(current_measure, "right")
                 build_barline_style(symbol, barline)
+                check_barline(barline, symbol)
 
             close_current_measure()
             measure_number += 1
@@ -255,9 +266,11 @@ def build_measures(
 
             barline = build_or_get_barline(current_measure, "right")
             build_repeat(symbol, barline)
+            check_barline(barline, symbol)
         elif rhythm == "repeatEnd":
             barline = build_or_get_barline(current_measure, "right")
             build_repeat(symbol, barline)
+            check_barline(barline, symbol)
 
             close_current_measure()
             measure_number += 1
@@ -265,12 +278,14 @@ def build_measures(
         elif rhythm == "repeatEndStart":
             barline = build_or_get_barline(current_measure, "right")
             build_repeat(EncodedSymbol("repeatEnd"), barline)
+            check_barline(barline, symbol)
 
             close_current_measure()
             measure_number += 1
             current_measure = ET.Element("measure", number=str(measure_number))
             barline = build_or_get_barline(current_measure, "right")
             build_repeat(EncodedSymbol("repeatStart"), barline)
+            check_barline(barline, symbol)
         elif rhythm.startswith("voltaStart"):
             volta_number = state.start_volta(measure_number)
             barline = build_or_get_barline(current_measure, "left")
@@ -741,6 +756,17 @@ def build_time_signature(
 def build_barline_style(barline: EncodedSymbol, xml: ET.Element) -> None:
     style_value = "heavy-heavy" if barline.rhythm == "bolddoublebarline" else "light-light"
     ET.SubElement(xml, "bar-style").text = style_value
+
+
+def build_barline_check(barline: EncodedSymbol, xml: ET.Element) -> None:
+    """
+    A barline other than a plain one is rare, and the decoder also writes one where none
+    is printed. The probability it gave its choice goes next to it as a comment, as for
+    the notes (see homr/self_check.py). A barline which was not read from the print,
+    e.g. the one of a staff which is hidden in a system, gets none.
+    """
+    if "pr" in barline.check:
+        xml.append(ET.Comment(f" check: pr={barline.check['pr']} "))
 
 
 def build_barline_ending(volta: EncodedSymbol, xml: ET.Element, volta_number: int) -> None:
