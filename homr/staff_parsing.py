@@ -19,6 +19,7 @@ from homr.system_repair import _layout
 from homr.transformer.configs import Config, default_config
 from homr.transformer.vocabulary import EncodedSymbol, remove_duplicated_symbols
 from homr.triplet_restoration import restore_unmarked_triplets
+from homr.tuplet_repair import repair_tuplets as repair_tuplets_by_measure_length
 from homr.type_definitions import NDArray
 
 tr_omr_max_height = default_config.max_height
@@ -323,8 +324,11 @@ def _measure_rests_like(symbols: list[EncodedSymbol], is_grandstaff: bool) -> li
     return result
 
 
-def _clean_up_voice(symbols: list[EncodedSymbol]) -> list[EncodedSymbol]:
-    return restore_unmarked_triplets(remove_duplicated_symbols(symbols))
+def _clean_up_voice(
+    symbols: list[EncodedSymbol], repair_tuplets: bool = False
+) -> list[EncodedSymbol]:
+    fix_tuplets = repair_tuplets_by_measure_length if repair_tuplets else None
+    return restore_unmarked_triplets(remove_duplicated_symbols(symbols, fix_tuplets=fix_tuplets))
 
 
 def parse_staffs(
@@ -336,6 +340,7 @@ def parse_staffs(
     page_to_input_image: PointMapping = identity,
     all_staffs: list[MultiStaff] | None = None,
     octave_clef_image: NDArray | None = None,
+    repair_tuplets: bool = False,
 ) -> list[list[EncodedSymbol]]:
     """
     Dewarps each staff and then runs it through an algorithm which extracts
@@ -346,6 +351,8 @@ def parse_staffs(
 
     octave_clef_image is the image the user provided in grayscale. If it's given, then
     clefs with an 8 below them are looked for in it, see homr/octave_clefs.py.
+
+    repair_tuplets: see homr/tuplet_repair.py.
     """
     parts = [tuple(range(len(row.staffs))) for row in staffs]
     lines_belong_together = True
@@ -413,5 +420,5 @@ def parse_staffs(
             result_for_voice.extend(symbols)
             result_for_voice.append(EncodedSymbol("newline"))
 
-        voices.append(_clean_up_voice(result_for_voice))
+        voices.append(_clean_up_voice(result_for_voice, repair_tuplets))
     return voices

@@ -191,6 +191,8 @@ class ProcessingConfig:
     write_layout: bool = False
     # --octave-clefs: look for an 8 below the clefs, see homr/octave_clefs.py
     octave_clefs: bool = False
+    # --repair-tuplets: fit tuplets to the length of the measure, see homr/tuplet_repair.py
+    repair_tuplets: bool = False
 
 
 def process_image(
@@ -256,6 +258,7 @@ def process_image(
                 page_to_input_image=to_input_image,
                 all_staffs=multi_staffs,
                 octave_clef_image=octave_clef_image,
+                repair_tuplets=config.repair_tuplets,
             )
             eprint("Writing XML", result_staffs)
             xml = generate_xml(xml_generator_args, result_staffs, title)
@@ -522,6 +525,14 @@ def main() -> None:
         "lines of the part which start with this clef.",
     )
     parser.add_argument(
+        "--repair-tuplets",
+        action="store_true",
+        help="Brings a measure which is too short or too long to the usual length by the "
+        "fewest changes between plain and tuplet note values, instead of taking every "
+        "tuplet out of a measure which is too short. A changed note says so in its "
+        "check comment: tuplet=made or tuplet=taken.",
+    )
+    parser.add_argument(
         "--read-staff-positions",
         action="store_true",
         help="Reads the position of all staffs from a txt file instead"
@@ -582,6 +593,7 @@ def main() -> None:
         not args.no_title,
         args.write_layout,
         args.octave_clefs,
+        args.repair_tuplets,
     )
 
     xml_generator_args = XmlGeneratorArguments(

@@ -2,6 +2,7 @@ import copy
 import itertools
 import random
 import re
+from collections.abc import Callable
 from fractions import Fraction
 from typing import Iterable
 
@@ -709,11 +710,16 @@ def _only_keep_lower_staff_if_there_is_a_clef(
 
 
 def remove_duplicated_symbols(
-    symbols: list[EncodedSymbol], cleanup_tuplets: bool = True
+    symbols: list[EncodedSymbol],
+    cleanup_tuplets: bool = True,
+    fix_tuplets: Callable[[list[list[EncodedSymbol]]], list[list[EncodedSymbol]]] | None = None,
 ) -> list[EncodedSymbol]:
+    """
+    fix_tuplets stands in for _fix_over_eager_tuplets, see homr/tuplet_repair.py.
+    """
     chords = _group_into_chords(symbols)
     if cleanup_tuplets:
-        chords = _fix_over_eager_tuplets(chords)
+        chords = (fix_tuplets or _fix_over_eager_tuplets)(chords)
         chords = _only_keep_lower_staff_if_there_is_a_clef(chords)
     chords = [_remove_duplicated_piches(c) for c in chords]
     chords = _remove_redudant_clefs_keys_and_time_signatures(chords)
