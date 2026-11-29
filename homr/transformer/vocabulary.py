@@ -378,6 +378,8 @@ class EncodedSymbol:
         self.coordinates = coordinates
         # The coordinates mapped back to the image which was given to homr as input
         self.image_coordinates: tuple[float, float] | None = None
+        # What is known about how sure this symbol is, see homr/self_check.py
+        self.check: dict[str, float | int | str] = {}
         self._duration: SymbolDuration | None = None
 
     def is_control_symbol(self) -> bool:

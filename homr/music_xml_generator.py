@@ -952,6 +952,9 @@ def build_image_position(xml: ET.Element, symbol: EncodedSymbol) -> None:
         return
     x, y = symbol.image_coordinates
     xml.append(ET.Comment(f" imgpos: {round(x)}, {round(y)} "))
+    if symbol.check:
+        # how sure the note is, see homr/self_check.py
+        xml.append(ET.Comment(" check: " + " ".join(f"{k}={v}" for k, v in symbol.check.items()) + " "))
 
 
 def build_multi_measure_rest(symbol: EncodedSymbol, attributes: ET.Element) -> int:

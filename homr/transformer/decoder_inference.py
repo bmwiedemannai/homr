@@ -10,6 +10,14 @@ from homr.transformer.vocabulary import EncodedSymbol
 from homr.type_definitions import NDArray
 
 
+
+def _probability_of_choice(logits: np.ndarray) -> float:  # type: ignore[type-arg]
+    """The probability greedy decoding gave the token it chose (softmax of the last step)."""
+    last = logits[0, -1, :].astype(np.float64)
+    weights = np.exp(last - last.max())
+    return round(float(weights.max() / weights.sum()), 3)
+
+
 class ScoreDecoder:
     def __init__(
         self,
@@ -142,6 +150,8 @@ class ScoreDecoder:
                 position=position_token[0],
                 coordinates=attention,
             )
+            symbol.check["pr"] = _probability_of_choice(rhythmsp)
+            symbol.check["pp"] = _probability_of_choice(pitchsp)
             symbols.append(symbol)
 
             out_lift = np.concatenate((out_lift, lift_sample), axis=-1)
