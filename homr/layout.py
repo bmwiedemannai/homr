@@ -3,6 +3,10 @@ The layout of a page as homr found it, for programs which work with the result:
 which staffs form a system, where their lines and the barlines are, and which
 MusicXML file holds which systems.
 
+With the layout goes <name>.ink.png, a mask of what the segmentation marked as music
+(see music_ink), so that someone who reads the text of the page can take the music out
+first: stems and barlines reach into the lines of text between the staffs.
+
 Two things are decided here, both only when the layout is asked for (--write-layout):
 
 - Systems are taken from the print: the staffs of a system are joined by a line at
@@ -16,10 +20,12 @@ Two things are decided here, both only when the layout is asked for (--write-lay
 
 import json
 
+import cv2
 import numpy as np
 
 from homr.bounding_boxes import RotatedBoundingBox
-from homr.model import MultiStaff, Staff
+from homr.model import InputPredictions, MultiStaff, Staff
+from homr.point_mapping import PointMapping
 from homr.simple_logging import eprint
 from homr.type_definitions import NDArray
 
@@ -142,6 +148,48 @@ def describe(  # type: ignore[no-untyped-def]
             section_list[-1]["systems"].append(len(systems))  # type: ignore[attr-defined]
             systems.append({"staffs": staffs, "barlines": sorted(bars)})
     return {"version": 1, "sections": section_list, "systems": systems}
+
+
+def music_ink(predictions: InputPredictions) -> NDArray:
+    """
+    What the segmentation marked as music, 0 or 255, in the size of the page homr works
+    on. These are its five classes: staff lines, noteheads, stems and barlines, clefs
+    with key signatures and accidentals, braces and brackets with the lines which join
+    staffs.
+
+    The segmentation has no class for beams, flags, rests, dots, time signatures,
+    ledger lines, slurs, ties, dynamics or any text: they are not in the mask.
+    """
+    marked = (
+        predictions.staff
+        | predictions.notehead
+        | predictions.stems_rest
+        | predictions.clefs_keys
+        | predictions.symbols
+    )
+    return (marked > 0).astype(np.uint8) * 255
+
+
+def write_ink(
+    path: str, ink: NDArray, to_input: PointMapping, input_shape: tuple[int, int]
+) -> None:
+    """
+    Writes the mask as an 8 bit PNG which has the size of the image that was given to
+    homr and lies on it. `to_input` maps the mask to that image, by a scale and an offset.
+    """
+    height, width = ink.shape[:2]
+    left, top = (round(v) for v in to_input((0.0, 0.0)))
+    right, bottom = (round(v) for v in to_input((float(width), float(height))))
+    result = np.zeros(input_shape, np.uint8)
+    if right > left and bottom > top:
+        scaled = cv2.resize(ink, (right - left, bottom - top), interpolation=cv2.INTER_NEAREST)
+        # the part of it which lies on the image
+        x0, y0 = max(left, 0), max(top, 0)
+        x1, y1 = min(right, input_shape[1]), min(bottom, input_shape[0])
+        if x1 > x0 and y1 > y0:
+            result[y0:y1, x0:x1] = scaled[y0 - top : y1 - top, x0 - left : x1 - left]
+    if not cv2.imwrite(path, result):
+        raise OSError("Failed to write " + path)
 
 
 def write(path: str, layout: dict[str, object]) -> None:

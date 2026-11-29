@@ -19,6 +19,10 @@ class Debug:
         self.debug = debug
         # the barlines of the page, kept for the layout file
         self.bar_lines: list[RotatedBoundingBox] = []
+        # what the segmentation marked as music, and height and width of the image
+        # which was given to homr: kept for the ink mask which goes with the layout file
+        self.music_ink: NDArray | None = None
+        self.input_shape: tuple[int, int] | None = None
         # what the segmentation marked as clefs, kept for the octave clefs
         self.clefs_keys: NDArray | None = None
         self.colors = [

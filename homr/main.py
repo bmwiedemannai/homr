@@ -125,6 +125,7 @@ def load_and_preprocess_predictions(
         raise InvalidProgramArgumentException(
             "The file format is not supported, please provide a JPG or PNG image file:" + image_path
         )
+    input_shape = (image.shape[0], image.shape[1])
     image, crop_top_left = autocrop_with_offset(image)
     cropped_shape = image.shape
     image = resize_image(image)
@@ -134,6 +135,7 @@ def load_and_preprocess_predictions(
         undo_resize(cropped_shape, predictions.preprocessed.shape), undo_crop(*crop_top_left)
     )
     debug = Debug(predictions.original, image_path, enable_debug)
+    debug.input_shape = input_shape
     debug.write_image("color_adjust", preprocessed)
 
     predictions = filter_predictions(predictions, debug)
@@ -268,6 +270,13 @@ def process_image(
                 replace_extension(image_path, ".layout.json"),
                 layout.describe(sections, section_files, debug.bar_lines, to_input_image),
             )
+            if debug.music_ink is not None and debug.input_shape is not None:
+                layout.write_ink(
+                    replace_extension(image_path, ".ink.png"),
+                    debug.music_ink,
+                    to_input_image,
+                    debug.input_shape,
+                )
         teaser_file = replace_extension(image_path, "_teaser.png")
         if config.write_staff_positions:
             staff_position_files = replace_extension(image_path, ".txt")
@@ -294,6 +303,8 @@ def detect_staffs_in_image(
     )
     symbols = predict_symbols(debug, predictions)
     debug.clefs_keys = predictions.clefs_keys
+    if config.write_layout:
+        debug.music_ink = layout.music_ink(predictions)
 
     symbols.staff_fragments = break_wide_fragments(symbols.staff_fragments)
     debug.write_bounding_boxes("staff_fragments", symbols.staff_fragments)
@@ -381,6 +392,7 @@ def get_all_image_files_in_folder(folder: str) -> list[str]:
         and "_debug" not in img
         and "_staff" not in img
         and "_tesseract" not in img
+        and not img.endswith(".ink.png")
     ]
     return sorted(without_teasers)
 
@@ -497,7 +509,9 @@ def main() -> None:
         action="store_true",
         help="Takes the systems from the line which joins their staffs, reads a page whose "
         "systems don't fit into one set of parts in sections (<name>.2.musicxml, ...) and "
-        "writes staffs, barlines and sections to <name>.layout.json.",
+        "writes staffs, barlines and sections to <name>.layout.json. Also writes "
+        "<name>.ink.png, a mask in the size of the image of what the segmentation marked "
+        "as music: staff lines, noteheads, stems, barlines, clefs, accidentals and braces.",
     )
     parser.add_argument(
         "--octave-clefs",
