@@ -740,6 +740,12 @@ def build_clef(model_clef: EncodedSymbol, attributes: ET.Element) -> None:
     clef = ET.SubElement(attributes, "clef", number=str(get_staff(model_clef)))
     ET.SubElement(clef, "sign").text = sign_and_line[0]
     ET.SubElement(clef, "line").text = sign_and_line[1]
+    if model_clef.octave_change != 0:
+        ET.SubElement(clef, "clef-octave-change").text = str(model_clef.octave_change)
+    if "octave" in model_clef.check:
+        # what was seen of an 8 below the clef, see homr/octave_clefs.py
+        check = " ".join(f"{key}={model_clef.check[key]}" for key in ("octave", "seen", "near"))
+        clef.append(ET.Comment(f" check: {check} "))
 
 
 def build_time_signature(

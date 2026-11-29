@@ -19,6 +19,8 @@ class Debug:
         self.debug = debug
         # the barlines of the page, kept for the layout file
         self.bar_lines: list[RotatedBoundingBox] = []
+        # what the segmentation marked as clefs, kept for the octave clefs
+        self.clefs_keys: NDArray | None = None
         self.colors = [
             (0, 255, 0),
             (0, 0, 255),

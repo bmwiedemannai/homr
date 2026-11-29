@@ -187,6 +187,8 @@ class ProcessingConfig:
     title_detection: bool
     # --write-layout: systems by the line which joins their staffs, sections, <name>.layout.json
     write_layout: bool = False
+    # --octave-clefs: look for an 8 below the clefs, see homr/octave_clefs.py
+    octave_clefs: bool = False
 
 
 def process_image(
@@ -227,6 +229,11 @@ def process_image(
             multi_staffs = layout.regroup_by_system_line(image, multi_staffs)
             sections = layout.split_into_sections(multi_staffs)
 
+        octave_clef_image = None
+        if config.octave_clefs:
+            # the 8 is small: look for it in the image as it came, not in the resized page
+            octave_clef_image = cv2.cvtColor(cv2.imread(image_path), cv2.COLOR_BGR2GRAY)
+
         transformer_config = Config()
         transformer_config.use_gpu_inference = config.transformer_use_gpu
         transformer_config.use_coreml_encoder = config.coreml_encoder
@@ -246,6 +253,7 @@ def process_image(
                 config=transformer_config,
                 page_to_input_image=to_input_image,
                 all_staffs=multi_staffs,
+                octave_clef_image=octave_clef_image,
             )
             eprint("Writing XML", result_staffs)
             xml = generate_xml(xml_generator_args, result_staffs, title)
@@ -285,6 +293,7 @@ def detect_staffs_in_image(
         image_path, config.enable_debug, config.enable_cache, config.segnet_use_gpu
     )
     symbols = predict_symbols(debug, predictions)
+    debug.clefs_keys = predictions.clefs_keys
 
     symbols.staff_fragments = break_wide_fragments(symbols.staff_fragments)
     debug.write_bounding_boxes("staff_fragments", symbols.staff_fragments)
@@ -491,6 +500,14 @@ def main() -> None:
         "writes staffs, barlines and sections to <name>.layout.json.",
     )
     parser.add_argument(
+        "--octave-clefs",
+        action="store_true",
+        help="Looks for a small 8 below every clef and writes the notes of such a clef an "
+        "octave lower. What was seen goes into the clef element as a comment: "
+        "<!-- check: octave=-1 seen=2/3 near=0 --> says that the 8 was seen at 2 of the 3 "
+        "lines of the part which start with this clef.",
+    )
+    parser.add_argument(
         "--read-staff-positions",
         action="store_true",
         help="Reads the position of all staffs from a txt file instead"
@@ -550,6 +567,7 @@ def main() -> None:
         coreml_encoder,
         not args.no_title,
         args.write_layout,
+        args.octave_clefs,
     )
 
     xml_generator_args = XmlGeneratorArguments(

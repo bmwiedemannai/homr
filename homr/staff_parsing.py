@@ -4,7 +4,7 @@ import math
 import cv2
 import numpy as np
 
-from homr import constants
+from homr import constants, octave_clefs
 from homr.debug import Debug
 from homr.image_utils import crop_image_and_return_new_top
 from homr.model import MultiStaff, Staff
@@ -335,6 +335,7 @@ def parse_staffs(
     selected_staff: int = -1,
     page_to_input_image: PointMapping = identity,
     all_staffs: list[MultiStaff] | None = None,
+    octave_clef_image: NDArray | None = None,
 ) -> list[list[EncodedSymbol]]:
     """
     Dewarps each staff and then runs it through an algorithm which extracts
@@ -342,8 +343,12 @@ def parse_staffs(
 
     page_to_input_image maps the coordinates of image back to the image the user provided,
     it's used to fill EncodedSymbol.image_coordinates.
+
+    octave_clef_image is the image the user provided in grayscale. If it's given, then
+    clefs with an 8 below them are looked for in it, see homr/octave_clefs.py.
     """
     parts = [tuple(range(len(row.staffs))) for row in staffs]
+    lines_belong_together = True
     if len({len(staff.staffs) for staff in staffs}) > 1:
         # The voices are read across systems, a system with fewer staffs hides some
         assigned = _assign_parts(staffs)
@@ -351,6 +356,7 @@ def parse_staffs(
             eprint("The layout changes on the page, reading every staff on its own")
             staffs = [single for staff in staffs for single in staff.break_apart()]
             parts = [(0,)] * len(staffs)
+            lines_belong_together = False
         else:
             eprint("Staffs are hidden in some systems, parts of the systems:", assigned)
             parts = assigned
@@ -360,6 +366,7 @@ def parse_staffs(
     layout = next(_layout(row) for row in staffs if len(row.staffs) == number_of_voices)
     i = 0
     results: dict[tuple[int, int], list[EncodedSymbol]] = {}
+    clefs: dict[tuple[int, int], list[octave_clefs.ClefFinding]] = {}
     # staffs of the page which are not read here still limit how far a staff image reaches
     regions = StaffRegions(all_staffs if all_staffs is not None else staffs)
     for voice in range(number_of_voices):
@@ -379,6 +386,19 @@ def parse_staffs(
                 eprint("Skipping empty staff", i - 1)
                 continue
             results[(staff_index, voice)] = result_staff
+            if octave_clef_image is not None:
+                clefs[(staff_index, voice)] = octave_clefs.examine_line(
+                    octave_clef_image, staff, result_staff, page_to_input_image, debug.clefs_keys
+                )
+
+    if octave_clef_image is not None:
+        lines = [(key[1], (results[key], clefs[key])) for key in sorted(results)]
+        if lines_belong_together:
+            for voice in range(number_of_voices):
+                octave_clefs.decide_voice([line for v, line in lines if v == voice])
+        else:
+            for _, line in lines:
+                octave_clefs.decide_voice([line])
 
     voices = []
     for voice in range(number_of_voices):

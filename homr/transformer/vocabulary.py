@@ -380,6 +380,8 @@ class EncodedSymbol:
         self.image_coordinates: tuple[float, float] | None = None
         # What is known about how sure this symbol is, see homr/self_check.py
         self.check: dict[str, float | int | str] = {}
+        # A clef with an 8 below it has -1, see homr/octave_clefs.py
+        self.octave_change = 0
         self._duration: SymbolDuration | None = None
 
     def is_control_symbol(self) -> bool:
@@ -538,8 +540,8 @@ class EncodedSymbol:
 def _remove_redudant_clefs_keys_and_time_signatures(
     chords: list[list[EncodedSymbol]],
 ) -> list[list[EncodedSymbol]]:
-    clef_upper = ""
-    clef_lower = ""
+    clef_upper: tuple[str, int] | None = None
+    clef_lower: tuple[str, int] | None = None
     key = ""
     time = ""
     result_chords = []
@@ -547,12 +549,13 @@ def _remove_redudant_clefs_keys_and_time_signatures(
         result = []
         for symbol in chord:
             if symbol.rhythm.startswith("clef"):
+                clef = (symbol.rhythm, symbol.octave_change)
                 if is_upper_or_has_no_position(symbol.position):
-                    if symbol.rhythm != clef_upper:
-                        clef_upper = symbol.rhythm
+                    if clef != clef_upper:
+                        clef_upper = clef
                         result.append(symbol)
-                elif symbol.rhythm != clef_lower:
-                    clef_lower = symbol.rhythm
+                elif clef != clef_lower:
+                    clef_lower = clef
                     result.append(symbol)
             elif symbol.rhythm.startswith("keySignature"):
                 if symbol.rhythm != key:
