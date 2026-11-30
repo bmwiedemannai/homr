@@ -11,7 +11,12 @@ next to its image position, for whoever checks the result:
 - off: staff steps between the pitch and the head it sits on, after taking out the
   usual difference of its clef. 0 if they fit; a note two steps away from its own head
   was most likely not printed there;
-- pr, pp: the probability the decoder gave its choice of rhythm and of pitch.
+- pr, pp: the probability the decoder gave its choice of rhythm and of pitch;
+- mr, mp: how far that choice was ahead of the second best (p1 - p2);
+- er, ep: the entropy of the rhythm/pitch distribution over log(vocabulary size);
+- pl, ml: probability and margin of the accidental (lift) it chose;
+- ps, ms: probability and margin of the staff it put the note on.
+All of these come from the decoder's last-step softmax, computed in float64.
 
 Nothing is changed by this, the reading stays as the transformer gave it.
 """

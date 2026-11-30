@@ -11,11 +11,53 @@ from homr.type_definitions import NDArray
 
 
 
-def _probability_of_choice(logits: np.ndarray) -> float:  # type: ignore[type-arg]
-    """The probability greedy decoding gave the token it chose (softmax of the last step)."""
+def _softmax(logits: np.ndarray) -> np.ndarray:  # type: ignore[type-arg]
+    """Probabilities of the last step, in float64 so that fp16 and fp32 models are
+    treated alike."""
     last = logits[0, -1, :].astype(np.float64)
     weights = np.exp(last - last.max())
-    return round(float(weights.max() / weights.sum()), 3)
+    return weights / weights.sum()  # type: ignore[no-any-return]
+
+
+def _probability_of_choice(logits: np.ndarray) -> float:  # type: ignore[type-arg]
+    """The probability greedy decoding gave the token it chose (softmax of the last step)."""
+    return round(float(_softmax(logits).max()), 3)
+
+
+def _margin(logits: np.ndarray) -> float:  # type: ignore[type-arg]
+    """How far the chosen token was ahead of the next best: p(first) - p(second)."""
+    p = np.sort(_softmax(logits))
+    return round(float(p[-1] - p[-2]), 3) if len(p) > 1 else 1.0
+
+
+def _entropy(logits: np.ndarray) -> float:  # type: ignore[type-arg]
+    """Entropy of the step's distribution divided by its maximum, log(vocabulary size):
+    0 = all on one token, 1 = no preference at all."""
+    p = _softmax(logits)
+    if len(p) < 2:  # noqa: PLR2004
+        return 0.0
+    nz = p[p > 0]
+    return round(float(-(nz * np.log(nz)).sum() / np.log(len(p))) + 0.0, 3)
+
+
+def certainty(rhythm: np.ndarray, pitch: np.ndarray, lift: np.ndarray,  # type: ignore[type-arg]
+              position: np.ndarray) -> dict[str, float]:  # type: ignore[type-arg]
+    """What the decoder's own distributions say about one symbol (see homr/self_check.py).
+    pr/pp: probability of the chosen rhythm/pitch; mr/mp: its margin to the second best;
+    er/ep: normalized entropy; pl/ml: probability and margin of the accidental (lift);
+    ps/ms: the same for the staff (position) the symbol was put on."""
+    return {
+        "pr": _probability_of_choice(rhythm),
+        "pp": _probability_of_choice(pitch),
+        "mr": _margin(rhythm),
+        "mp": _margin(pitch),
+        "er": _entropy(rhythm),
+        "ep": _entropy(pitch),
+        "pl": _probability_of_choice(lift),
+        "ml": _margin(lift),
+        "ps": _probability_of_choice(position),
+        "ms": _margin(position),
+    }
 
 
 class ScoreDecoder:
@@ -150,8 +192,7 @@ class ScoreDecoder:
                 position=position_token[0],
                 coordinates=attention,
             )
-            symbol.check["pr"] = _probability_of_choice(rhythmsp)
-            symbol.check["pp"] = _probability_of_choice(pitchsp)
+            symbol.check.update(certainty(rhythmsp, pitchsp, liftsp, positionsp))
             symbols.append(symbol)
 
             out_lift = np.concatenate((out_lift, lift_sample), axis=-1)
