@@ -570,7 +570,9 @@ def main() -> None:
         "[{...}, ...]} with one entry per staff of a system. They go into the decoder "
         "instead of what it would read there, so the notes are read under them. A forced "
         "symbol says so in its check comment: forced=1 pf=<probability the decoder gave "
-        "it>. If the parts do not fit a page, only what they share is forced.",
+        "it>. If the parts do not fit a page, only what they share is forced. "
+        '"put_in": false: only replace a clef, key or time signature the decoder reads '
+        "differently, never add a missing one.",
     )
     parser.add_argument(
         "--alternatives",

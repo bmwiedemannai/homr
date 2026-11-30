@@ -140,7 +140,8 @@ class _Prefix:
 
     def __init__(self, prefix: dict[str, str], config: Config, put_in: bool = True) -> None:
         self.config = config
-        self.put_in = put_in
+        # "put_in": "no" in the prefix: only replace what the decoder chose, never add
+        self.put_in = put_in and prefix.get("put_in", "yes") != "no"
         self.want = {k: config.rhythm_vocab[v] for k, v in prefix.items()
                      if k in ("clef", "key", "time") and v in config.rhythm_vocab}
         self.done: set[str] = set()

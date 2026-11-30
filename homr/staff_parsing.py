@@ -345,6 +345,8 @@ def _prefix_tokens(entry: dict[str, Any]) -> dict[str, str]:
         out["key"] = f"keySignature_{int(entry['key'])}"
     if entry.get("time"):
         out["time"] = "timeSignature/" + str(entry["time"]).split("/")[-1]
+    if out and entry.get("put_in") is False:
+        out["put_in"] = "no"
     return out
 
 
@@ -361,12 +363,14 @@ def prefix_of_voice(
     if not parts:
         return _prefix_tokens(spec)
     if len(parts) == voices and lines_belong_together:
-        return _prefix_tokens(parts[voice])
+        return _prefix_tokens(dict(parts[voice], **({"put_in": False} if spec.get("put_in") is False else {})))
     common = {}
     for field in ("key", "time"):
         values = {str(p.get(field)) for p in parts}
         if len(values) == 1 and parts[0].get(field) is not None:
             common[field] = parts[0][field]
+    if spec.get("put_in") is False:
+        common["put_in"] = False
     return _prefix_tokens(common) or None
 
 

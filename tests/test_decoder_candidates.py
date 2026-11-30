@@ -77,6 +77,21 @@ def test_the_chord_between_the_clefs_of_a_grand_staff_keeps_the_prefix_open() ->
     assert forcing.choose(r["note_4"], _rhythm({"note_4": 5.0})) is None
 
 
+def test_put_in_no_only_replaces() -> None:
+    assert prefix_of_voice({"clef": "C4", "put_in": False}, 0, 1, True) == {
+        "clef": "clef_C4",
+        "put_in": "no",
+    }
+    spec = {"put_in": False, "parts": [{"clef": "C1"}, {"clef": "F4"}]}
+    assert prefix_of_voice(spec, 1, 2, True) == {"clef": "clef_F4", "put_in": "no"}
+    forcing = _Prefix({"clef": "clef_C4", "put_in": "no"}, CONFIG)
+    r = CONFIG.rhythm_vocab
+    assert forcing.choose(r["note_4"], _rhythm({"note_4": 5.0})) is None  # nothing added
+    forcing = _Prefix({"clef": "clef_C4", "put_in": "no"}, CONFIG)
+    clef = forcing.choose(r["clef_C3"], _rhythm({"clef_C3": 5.0}))
+    assert clef is not None and int(clef[0][0][0][0]) == r["clef_C4"]
+
+
 def test_key_zero_is_not_put_in() -> None:
     forcing = _Prefix({"key": "keySignature_0"}, CONFIG)
     r = CONFIG.rhythm_vocab
