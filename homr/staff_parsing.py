@@ -1,5 +1,6 @@
 import itertools
 import math
+from typing import Any
 
 import cv2
 import numpy as np
@@ -230,12 +231,15 @@ def parse_staff_image(
     regions: StaffRegions,
     config: Config,
     page_to_input_image: PointMapping = identity,
+    prefix: dict[str, str] | None = None,
 ) -> list[EncodedSymbol]:
     staff_image, transformed_staff, staff_to_page = prepare_staff_image(
         debug, index, staff, image, regions=regions
     )
     eprint("Running TrOmr inference on staff image", index)
-    result = parse_staff_tromr(staff_image=staff_image, staff=transformed_staff, config=config)
+    result = parse_staff_tromr(
+        staff_image=staff_image, staff=transformed_staff, config=config, prefix=prefix
+    )
     for symbol in result:
         center = _get_symbol_center(symbol)
         if center is not None:
@@ -331,6 +335,96 @@ def _clean_up_voice(
     return restore_unmarked_triplets(remove_duplicated_symbols(symbols, fix_tuplets=fix_tuplets))
 
 
+def _prefix_tokens(entry: dict[str, Any]) -> dict[str, str]:
+    """{"clef": "C1", "key": 2, "time": "3/4"} -> decoder tokens. A clef with an 8 below
+    it (G2-8) is forced as its plain clef; the octave is a matter of --octave-clefs."""
+    out = {}
+    if entry.get("clef"):
+        out["clef"] = "clef_" + str(entry["clef"]).split("-")[0].split("+")[0]
+    if entry.get("key") is not None:
+        out["key"] = f"keySignature_{int(entry['key'])}"
+    if entry.get("time"):
+        out["time"] = "timeSignature/" + str(entry["time"]).split("/")[-1]
+    if out and entry.get("put_in") is False:
+        out["put_in"] = "no"
+    return out
+
+
+def prefix_of_voice(
+    spec: dict[str, Any] | None, voice: int, voices: int, lines_belong_together: bool
+) -> dict[str, str] | None:
+    """The prefix for staff `voice` of a system (see --prefix). spec is {"clef", "key",
+    "time"} for every staff or {"parts": [{...}, ...]} with one entry per staff of a
+    system. If the parts do not fit the page (another number of staffs per system, or
+    a layout that changes), only what all parts share is forced."""
+    if not spec:
+        return None
+    parts = spec.get("parts")
+    if not parts:
+        return _prefix_tokens(spec)
+    if len(parts) == voices and lines_belong_together:
+        return _prefix_tokens(dict(parts[voice], **({"put_in": False} if spec.get("put_in") is False else {})))
+    common = {}
+    for field in ("key", "time"):
+        values = {str(p.get(field)) for p in parts}
+        if len(values) == 1 and parts[0].get(field) is not None:
+            common[field] = parts[0][field]
+    if spec.get("put_in") is False:
+        common["put_in"] = False
+    return _prefix_tokens(common) or None
+
+
+def _bar_count(symbols: list[EncodedSymbol]) -> int:
+    ends = ("barline", "doublebarline", "bolddoublebarline", "repeatStart", "repeatEnd",
+            "repeatEndStart")
+    bars, open_bar = 0, False
+    for s in symbols:
+        if s.rhythm in ends:
+            if open_bar:
+                bars += 1
+            open_bar = False
+        elif s.rhythm.startswith(("note", "rest")):
+            open_bar = True
+    return bars + (1 if open_bar else 0)
+
+
+def _tokens(symbols: list[EncodedSymbol]) -> list[str]:
+    return [f"{s.rhythm} {s.pitch} {s.lift} {s.position}" for s in symbols]
+
+
+def record_candidates(
+    config: Config, index: int, row: int, voice: int, result: list[EncodedSymbol]
+) -> None:
+    """With --alternatives: what the sidecar <name>.candidates.json gets of this staff."""
+    if getattr(config, "alternatives", 0) <= 0:
+        return
+    alts = getattr(config, "last_alternatives", [])
+    staff: dict[str, Any] = {
+        "staff": index,
+        "row": row,
+        "voice": voice,
+        "bars": _bar_count(result),
+        "tokens": _tokens(result),
+        "alternatives": [],
+    }
+    for alt in alts:
+        before = result[: alt["index"]]
+        staff["alternatives"].append(
+            {
+                "bar": _bar_count(before),
+                "first": alt["index"],
+                "step": alt["step"],
+                "head": alt["head"],
+                "margin": alt["margin"],
+                "logp": alt["logp"],
+                "logp_greedy": alt["logp_greedy"],
+                "tokens": _tokens(alt["symbols"]),
+            }
+        )
+    config.candidates.append(staff)  # type: ignore[attr-defined]
+    config.last_alternatives = []  # type: ignore[attr-defined]
+
+
 def parse_staffs(
     debug: Debug,
     staffs: list[MultiStaff],
@@ -386,8 +480,18 @@ def parse_staffs(
                 continue
             staff = row.staffs[parts[staff_index].index(voice)]
             result_staff = parse_staff_image(
-                debug, i, staff, image, regions, config, page_to_input_image
+                debug,
+                i,
+                staff,
+                image,
+                regions,
+                config,
+                page_to_input_image,
+                prefix=prefix_of_voice(
+                    getattr(config, "prefix", None), voice, number_of_voices, lines_belong_together
+                ),
             )
+            record_candidates(config, i, staff_index, voice, result_staff)
             i += 1
             if len(result_staff) == 0:
                 eprint("Skipping empty staff", i - 1)

@@ -1,5 +1,6 @@
 import argparse
 import glob
+import json
 import os
 import sys
 import xml.etree.ElementTree as ET
@@ -193,6 +194,12 @@ class ProcessingConfig:
     octave_clefs: bool = False
     # --repair-tuplets: fit tuplets to the length of the measure, see homr/tuplet_repair.py
     repair_tuplets: bool = False
+    # --prefix: clef, key and time signature the staffs start with, see prefix_of_voice
+    prefix: dict | None = None  # type: ignore[type-arg]
+    # --alternatives: decode the least sure steps of every staff a second time
+    alternatives: int = 0
+    # --alternative-margin: a step is one of them if its margin is below this
+    alternative_margin: float = 0.5
 
 
 def process_image(
@@ -241,6 +248,10 @@ def process_image(
         transformer_config = Config()
         transformer_config.use_gpu_inference = config.transformer_use_gpu
         transformer_config.use_coreml_encoder = config.coreml_encoder
+        transformer_config.prefix = config.prefix  # type: ignore[attr-defined]
+        transformer_config.alternatives = config.alternatives  # type: ignore[attr-defined]
+        transformer_config.alternative_margin = config.alternative_margin  # type: ignore[attr-defined]
+        transformer_config.candidates = []  # type: ignore[attr-defined]
 
         if not config.read_staff_positions:
             title = title_future.result(60)
@@ -248,7 +259,9 @@ def process_image(
 
         # one MusicXML file per section: <name>.musicxml, <name>.2.musicxml, ...
         section_files = []
+        candidates = []
         for number, section in enumerate(sections, 1):
+            transformer_config.candidates = []  # type: ignore[attr-defined]
             result_staffs = parse_staffs(
                 debug,
                 section,
@@ -267,6 +280,10 @@ def process_image(
             )
             ET.ElementTree(xml).write(section_file, encoding="unicode", xml_declaration=True)
             section_files.append(os.path.basename(section_file))
+            candidates.append(
+                {"file": os.path.basename(section_file),
+                 "staffs": transformer_config.candidates}  # type: ignore[attr-defined]
+            )
             eprint("Finished parsing " + str(len(result_staffs)) + " staves")
         if config.write_layout:
             layout.write(
@@ -280,6 +297,11 @@ def process_image(
                     to_input_image,
                     debug.input_shape,
                 )
+        if config.alternatives > 0:
+            with open(replace_extension(image_path, ".candidates.json"), "w") as f:
+                json.dump({"prefix": config.prefix, "sections": candidates}, f, indent=1,
+                          sort_keys=True)
+                f.write("\n")
         teaser_file = replace_extension(image_path, "_teaser.png")
         if config.write_staff_positions:
             staff_position_files = replace_extension(image_path, ".txt")
@@ -468,6 +490,15 @@ def run_homr(
         eprint(f"Saved the generated musicxml at {output_path}")
 
 
+def _read_prefix(value: str | None) -> dict | None:  # type: ignore[type-arg]
+    if not value:
+        return None
+    if os.path.isfile(value):
+        with open(value) as f:
+            return json.load(f)  # type: ignore[no-any-return]
+    return json.loads(value)  # type: ignore[no-any-return]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="homer", description="An optical music recognition (OMR) system"
@@ -533,6 +564,32 @@ def main() -> None:
         "check comment: tuplet=made or tuplet=taken.",
     )
     parser.add_argument(
+        "--prefix",
+        help="Clef, key and time signature every staff starts with, as JSON or a JSON "
+        'file: {"clef": "C1", "key": 2, "time": "3/4"} for all staffs, or {"parts": '
+        "[{...}, ...]} with one entry per staff of a system. They go into the decoder "
+        "instead of what it would read there, so the notes are read under them. A forced "
+        "symbol says so in its check comment: forced=1 pf=<probability the decoder gave "
+        "it>. If the parts do not fit a page, only what they share is forced. "
+        '"put_in": false: only replace a clef, key or time signature the decoder reads '
+        "differently, never add a missing one.",
+    )
+    parser.add_argument(
+        "--alternatives",
+        type=int,
+        default=0,
+        help="Per staff, decode up to N steps where the decoder was least sure a second "
+        "time with its second choice, to the end of the bar, and write the bars it gives "
+        "to <name>.candidates.json with their log probabilities.",
+    )
+    parser.add_argument(
+        "--alternative-margin",
+        type=float,
+        default=0.5,
+        help="With --alternatives: a step counts as unsure if the probability of the "
+        "decoder's choice is less than this ahead of the second choice (default 0.5).",
+    )
+    parser.add_argument(
         "--read-staff-positions",
         action="store_true",
         help="Reads the position of all staffs from a txt file instead"
@@ -594,6 +651,9 @@ def main() -> None:
         args.write_layout,
         args.octave_clefs,
         args.repair_tuplets,
+        _read_prefix(args.prefix),
+        max(0, args.alternatives),
+        args.alternative_margin,
     )
 
     xml_generator_args = XmlGeneratorArguments(

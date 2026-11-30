@@ -27,7 +27,14 @@ class Staff2Score:
                 "Failed to find tokenizer config" + self.config.filepaths.rhythmtokenizer
             )  # noqa: E501
 
-    def predict(self, image: NDArray) -> list[EncodedSymbol]:
+    def predict(
+        self,
+        image: NDArray,
+        prefix: dict[str, str] | None = None,
+        alternatives: int = 0,
+        alternative_margin: float = 0.5,
+        grandstaff: bool = False,
+    ) -> list[EncodedSymbol]:
         """
         Inference an image (NDArray) using Tromr.
         """
@@ -55,6 +62,10 @@ class Staff2Score:
             seq_len=self.config.max_seq_len,
             eos_token=self.config.eos_token,
             context=context,
+            prefix=prefix,
+            alternatives=alternatives,
+            alternative_margin=alternative_margin,
+            grandstaff=grandstaff,
         )
 
         eprint(f"Inference Time Tromr: {perf_counter()-t0}")
