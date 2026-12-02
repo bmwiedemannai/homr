@@ -214,14 +214,44 @@ def find_raw_staffs_by_connecting_line_fragments(
     return staffs
 
 
-def remove_duplicate_staffs(staffs: list[RawStaff]) -> list[RawStaff]:
+def _line_span(staff: RawStaff) -> tuple[float, float]:
+    """The heights of the top and the bottom staff line, each the median of its fragments:
+    one fragment which was wrongly connected (a stroke of the staff above) doesn't move them."""
+    top, bottom = staff.lines[0], staff.lines[-1]
+    return (
+        float(np.median([fragment.center[1] for fragment in top.staff_fragments])),
+        float(np.median([fragment.center[1] for fragment in bottom.staff_fragments])),
+    )
+
+
+def is_same_staff(staff: RawStaff, other: RawStaff) -> bool:
+    """
+    Two raw staffs are the same staff if their boxes overlap and their lines do: the
+    span from the top to the bottom line of one reaches into that of the other. The
+    boxes alone overlap for two neighboring staffs of a dense page (twelve staffs) as
+    soon as one line of a staff took a fragment of the staff above or below, and then a
+    real staff was dropped as a duplicate.
+    """
+    if not staff.is_overlapping(other):
+        return False
+    top, bottom = _line_span(staff)
+    other_top, other_bottom = _line_span(other)
+    return min(bottom, other_bottom) > max(top, other_top)
+
+
+def remove_duplicate_staffs(staffs: list[RawStaff], by_lines: bool = False) -> list[RawStaff]:
     """
     Sometimes we find the same staff twice, but fail to connect them.
-    This function removes the duplicates.
+    This function removes the duplicates. by_lines: two staffs are duplicates only if
+    their lines overlap too, see is_same_staff; else if their boxes overlap.
     """
     result: list[RawStaff] = []
     for staff in staffs:
-        overlapping = [other for other in result if staff.is_overlapping(other)]
+        overlapping = [
+            other
+            for other in result
+            if (is_same_staff(staff, other) if by_lines else staff.is_overlapping(other))
+        ]
         if len(overlapping) == 0:
             result.append(staff)
             continue
@@ -970,7 +1000,7 @@ def detect_staff(
         staff_anchors, staff_fragments
     )
     eprint("Found " + str(len(raw_staffs_with_possible_duplicates)) + " staffs")
-    raw_staffs = remove_duplicate_staffs(raw_staffs_with_possible_duplicates)
+    raw_staffs = remove_duplicate_staffs(raw_staffs_with_possible_duplicates, by_lines=True)
     if len(raw_staffs_with_possible_duplicates) != len(raw_staffs):
         eprint(
             "Removed "

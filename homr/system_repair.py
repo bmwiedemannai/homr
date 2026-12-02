@@ -383,9 +383,123 @@ def _ensure_same_number_of_staffs(staffs: list[MultiStaff]) -> list[MultiStaff]:
     return repaired if layout is None else _drop_single_staff_at_end(repaired, layout)
 
 
+def _piece_of(staff: Staff, other: Staff) -> bool:
+    """Is staff a piece of the longer staff other, in the same row: at its height, not
+    beside it by more than a few unit sizes of overlap, and with the lines at the same
+    height where they meet?"""
+    if other is staff or staff.is_grandstaff != other.is_grandstaff:
+        return False
+    if other.max_x - other.min_x <= staff.max_x - staff.min_x:
+        return False
+    overlap = min(staff.max_y, other.max_y) - max(staff.min_y, other.min_y)
+    if overlap <= 0.5 * (staff.max_y - staff.min_y):  # noqa: PLR2004
+        return False
+    unit = float(min(staff.average_unit_size, other.average_unit_size))
+    if staff.min_x >= other.max_x - 2 * unit:
+        left, right = other.grid[-1], staff.grid[0]
+    elif staff.max_x <= other.min_x + 2 * unit:
+        left, right = staff.grid[-1], other.grid[0]
+    else:
+        return False
+    middle = len(left.y) // 2
+    return abs(left.y[middle] - right.y[middle]) < unit
+
+
+def join_pieces_of_staffs(staffs: list[MultiStaff]) -> list[MultiStaff]:
+    """
+    A staff interrupted in its row (a gap in its lines) can come out as a long staff and
+    a short piece beside it at the same height. The piece would be read as a staff of its
+    own, with no room above and below it, and it splits the system: it's joined to the
+    long staff instead.
+    """
+    flat = _flatten_staffs(staffs)
+    joined: dict[int, Staff] = {}
+    dropped: set[int] = set()
+    for staff in flat:
+        others = [o for o in flat if id(o) not in dropped and _piece_of(staff, o)]
+        if not others:
+            continue
+        other = joined.get(id(others[0]), others[0])
+        merged = Staff(sorted(other.grid + staff.grid, key=lambda p: p.x))
+        merged.symbols.extend(other.symbols + staff.symbols)
+        merged.is_grandstaff = other.is_grandstaff
+        joined[id(others[0])] = merged
+        dropped.add(id(staff))
+    if not dropped:
+        return staffs
+    eprint("Joined", len(dropped), "pieces of staffs to the staff in their row")
+    result = []
+    for row in staffs:
+        kept = [joined.get(id(s), s) for s in row.staffs if id(s) not in dropped]
+        if kept:
+            result.append(MultiStaff(kept, row.connections))
+    return result
+
+
+def _staff_count(row: MultiStaff) -> int:
+    return sum(2 if staff.is_grandstaff else 1 for staff in row.staffs)
+
+
+def split_braced_staffs(staffs: list[MultiStaff], min_staffs: int) -> list[MultiStaff]:
+    """
+    In a system of min_staffs staffs or more (an orchestral or choral score), a brace
+    joins two staffs of one kind of instrument (two violins, two horns), not the two
+    hands of a piano. Read as one grand staff, the transformer puts the notes of both
+    into the upper staff or leaves the lower one out where it only has rests, and a
+    staff of the system is lost. Such grand staffs are split into their two staffs,
+    which are read one by one. min_staffs <= 0 keeps every grand staff.
+    """
+    if min_staffs <= 0:
+        return staffs
+    result = []
+    for row in staffs:
+        if _staff_count(row) < min_staffs or not any(s.is_grandstaff for s in row.staffs):
+            result.append(row)
+            continue
+        singles: list[Staff] = []
+        for staff in row.staffs:
+            parts = staff.split() if staff.is_grandstaff else None
+            singles.extend(parts if parts is not None else (staff,))
+        result.append(MultiStaff(singles, row.connections))
+    return result
+
+
+def lost_lower_staffs(section: list[MultiStaff], voices: list[list], min_staffs: int) -> bool:  # type: ignore[type-arg]
+    """
+    Did the reading of a grand staff of a system with min_staffs staffs or more leave
+    out its lower staff in a system (no symbol of the voice is on it there)? See
+    split_braced_staffs.
+    """
+    if min_staffs <= 0 or not section:
+        return False
+    from homr.transformer.vocabulary import is_lower_position  # noqa: PLC0415
+
+    largest = max(section, key=lambda row: len(row.staffs))
+    if _staff_count(largest) < min_staffs or len(voices) != len(largest.staffs):
+        return False
+
+    def systems_of(voice: list) -> list[list]:  # type: ignore[type-arg]
+        """The symbols of the voice per system, the voice ends every system with a newline."""
+        result: list[list] = [[]]  # type: ignore[type-arg]
+        for symbol in voice:
+            if symbol.rhythm == "newline":
+                result.append([])
+            else:
+                result[-1].append(symbol)
+        return [system for system in result if system]
+
+    return any(
+        staff.is_grandstaff
+        and any(
+            not any(is_lower_position(s.position) for s in system) for system in systems_of(voice)
+        )
+        for staff, voice in zip(largest.staffs, voices, strict=True)
+    )
+
+
 def repair_systems(debug: Debug, staffs: list[MultiStaff]) -> list[MultiStaff]:
     """Repairs the grouping of staffs into systems, see _ensure_same_number_of_staffs."""
-    staffs = _ensure_same_number_of_staffs(staffs)
+    staffs = _ensure_same_number_of_staffs(join_pieces_of_staffs(staffs))
     eprint("Systems after the repair of the layout:", [len(staff.staffs) for staff in staffs])
     debug.write_bounding_boxes_alternating_colors("systems", staffs)
     return staffs

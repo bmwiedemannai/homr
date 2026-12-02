@@ -50,7 +50,7 @@ from homr.staff_detection import (
 from homr.staff_parsing import parse_staffs
 from homr import layout
 from homr.staff_position_save_load import load_staff_positions, save_staff_positions
-from homr.system_repair import repair_systems
+from homr.system_repair import lost_lower_staffs, repair_systems, split_braced_staffs
 from homr.title_detection import detect_title, download_ocr_weights
 from homr.transformer.configs import Config, default_config
 from homr.type_definitions import NDArray
@@ -200,6 +200,10 @@ class ProcessingConfig:
     alternatives: int = 0
     # --alternative-margin: a step is one of them if its margin is below this
     alternative_margin: float = 0.5
+    # --split-braces-from: where a grand staff of a system with this many staffs or more
+    # lost its lower staff, its section is read again with single staffs (orchestral
+    # scores), see system_repair.split_braced_staffs
+    split_braces_from: int = 0
 
 
 def process_image(
@@ -273,6 +277,24 @@ def process_image(
                 octave_clef_image=octave_clef_image,
                 repair_tuplets=config.repair_tuplets,
             )
+            if lost_lower_staffs(section, result_staffs, config.split_braces_from):
+                # a brace of an orchestral score joins two staffs of one instrument: read
+                # them one by one, see system_repair.split_braced_staffs
+                eprint("A grand staff lost its lower staff, its staffs are read one by one")
+                section = split_braced_staffs(section, config.split_braces_from)
+                sections[number - 1] = section
+                transformer_config.candidates = []  # type: ignore[attr-defined]
+                result_staffs = parse_staffs(
+                    debug,
+                    section,
+                    image,
+                    selected_staff=config.selected_staff,
+                    config=transformer_config,
+                    page_to_input_image=to_input_image,
+                    all_staffs=multi_staffs,
+                    octave_clef_image=octave_clef_image,
+                    repair_tuplets=config.repair_tuplets,
+                )
             eprint("Writing XML", result_staffs)
             xml = generate_xml(xml_generator_args, result_staffs, title)
             section_file = (
@@ -612,6 +634,14 @@ def main() -> None:
     parser.add_argument(
         "--no-title", action="store_true", help="Don't detect title for faster inference"
     )
+    parser.add_argument(
+        "--split-braces-from",
+        type=int,
+        default=0,
+        help="Where the reading of a braced pair of staffs in a system with this many staffs "
+        + "or more lost its lower staff, read the braced staffs one by one (orchestral and "
+        + "choral scores, where a brace joins two violins or two horns); 0 (default) never",
+    )
 
     args = parser.parse_args()
 
@@ -654,6 +684,7 @@ def main() -> None:
         _read_prefix(args.prefix),
         max(0, args.alternatives),
         args.alternative_margin,
+        args.split_braces_from,
     )
 
     xml_generator_args = XmlGeneratorArguments(
