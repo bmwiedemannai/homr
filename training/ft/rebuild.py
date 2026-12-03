@@ -144,10 +144,38 @@ def build_map(probe_state, probe_model):
     return found
 
 
+def int8_values(fp16_inits):
+    """The decoder values of the file `homr --gpu no` runs (int8 dynamic, "fp32" name) for
+    the initializers of the fp16 file (same names): fp32 tensors as they are, quantized ones
+    dequantized ((q - zero point) * scale). quantize_dynamic of these values gives the same
+    int8 tensors again, so an export without training reproduces the shipped CPU decoder;
+    the fp16 values differ from it in the last bit of ~0.3 % of the int8 weights and biases by
+    up to 6e-5, which flipped decoder tokens on Ricordi pages (R-GPU2 check, 3 Dec)."""
+    m = onnx.load(os.path.join(SHIP, f"decoder_{NAME}.onnx"))
+    q = {i.name: numpy_helper.to_array(i) for i in m.graph.initializer}
+    out = {}
+    for name, arr in fp16_inits.items():
+        if arr.dtype not in (np.float16, np.float32) or arr.size < 2:
+            out[name] = arr
+        elif name in q and q[name].dtype == np.float32:
+            out[name] = q[name]
+        elif name + "_quantized" in q:
+            w = q[name + "_quantized"].astype(np.float32)
+            zp = q[name + "_zero_point"].astype(np.float32)
+            out[name] = ((w - zp) * q[name + "_scale"].astype(np.float32)).astype(np.float32)
+        else:
+            raise SystemExit(f"decoder initializer {name} not in the int8 file")
+        assert out[name].shape == arr.shape, name
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
     ap.add_argument("--workdir", default="rebuild_work")
+    ap.add_argument("--decoder-values", choices=("int8", "fp16"), default="int8",
+                    help="decoder values from the shipped CPU (int8) file, which an untrained "
+                         "export then reproduces, or from the fp16 file (until 3 Dec)")
     a = ap.parse_args()
     torch.manual_seed(1202)
     cfg = Config()
@@ -218,6 +246,8 @@ def main():
     # a Split whose outputs are inputs 0/1/2 (q/k/v) of the layer's MultiHeadAttention node
     sm = onnx.load(os.path.join(SHIP, f"decoder_{NAME}_fp16.onnx"))
     sinit = {i.name: numpy_helper.to_array(i) for i in sm.graph.initializer}
+    if a.decoder_values == "int8":
+        sinit = int8_values(sinit)
     ship_qkv = []
 
     def dotted(node_name):
