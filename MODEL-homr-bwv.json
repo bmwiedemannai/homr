@@ -1,0 +1,12 @@
+{
+ "files": {
+  "homr/segmentation/segnet_308-3296ccd40960f90ca6ab9c035cca945675d30a0f.onnx": "6ed36640db4ef5d223098b6d5efe4eda97c66b24a2c72faab8a018c749003a8d",
+  "homr/segmentation/segnet_308-3296ccd40960f90ca6ab9c035cca945675d30a0f_fp16.onnx": "60f495496cb41473c0521d0811d8f44b9d5cff892d287974a8aebb3eaee2fa83",
+  "homr/transformer/decoder_pytorch_model_509-2293bba14bfea47d9d28411339362af15fce4c31.onnx": "5a03d2ede3251e3226536a98cb590b6fd5febf5f977cbca142d71c4b644db25b",
+  "homr/transformer/decoder_pytorch_model_509-2293bba14bfea47d9d28411339362af15fce4c31_fp16.onnx": "d2e31588b1b8306f7e17071b5e202e9339e26a42b8abb4ce857a6e2a93f1d9fc",
+  "homr/transformer/encoder_pytorch_model_509-2293bba14bfea47d9d28411339362af15fce4c31.onnx": "5c501b0adb4a233250175f90afc0d8a59e6657879f01be6cb63f5a48ee5b9505",
+  "homr/transformer/encoder_pytorch_model_509-2293bba14bfea47d9d28411339362af15fce4c31_fp16.onnx": "fb4e7f860a17da3ee0379e884f750c2959db0794138d1374663d5e831c1d359b"
+ },
+ "state": "/home/tester/git/music/work/hft/models/h0.pth",
+ "state_sha256": "3f02bff2f0e611a9dadfdc926d5ed98d6a20f647bf36d640e6fc956ceac396d3"
+}
