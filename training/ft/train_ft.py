@@ -49,14 +49,15 @@ class AuxDataLoader(DataLoader):
         entry = self.corpus_list[idx]
         flags = open(entry["aux"]).read().strip()
         lines = [x for x in open(entry["tokens"]).read().splitlines()]
-        per_symbol = [True]  # BOS
+        per_symbol = [1]  # BOS; codes: 1 full loss, 0 no articulation/slur loss, 2 no loss at all
         for ln, f in zip(lines, flags):
             n = len(ln.split("&"))
-            per_symbol += [f == "1"] * (2 * n - 1)
-        per_symbol.append(True)  # EOS
+            per_symbol += [int(f)] * (2 * n - 1)
+        # EOS: no loss when the staff's last token carries none (an untrusted last bar)
+        per_symbol.append(2 if per_symbol[-1] == 2 else 1)
         L = default_config.max_seq_len
-        per_symbol = (per_symbol + [True] * L)[:L]
-        item["auxmask"] = torch.tensor(per_symbol, dtype=torch.bool)
+        per_symbol = (per_symbol + [1] * L)[:L]
+        item["auxmask"] = torch.tensor(per_symbol, dtype=torch.int8)
         return item
 
 
@@ -69,7 +70,9 @@ class FTModel(TrOMR):
         if auxmask is None:
             return super().forward(inputs, rhythms, pitchs, lifts, articulations, slurs, positions,
                                    mask, sampling_prob, **kwargs)
-        aux = auxmask[:, 1:]
+        code = auxmask[:, 1:]
+        aux = code == 1            # articulation/slur loss only on code 1
+        keep = code != 2           # code 2: no loss in any branch
         calls = [0]
         orig_mask = type(dec)._mask_padding_tokens
         orig_ce = type(dec).cross_entropy
@@ -77,6 +80,7 @@ class FTModel(TrOMR):
         def masked(target, m):
             calls[0] += 1
             t = orig_mask(dec, target, m)
+            t = t.masked_fill(~keep[:, :t.shape[1]], dec.ignore_index)
             if calls[0] in (4, 5):  # articulationso, slurso (order of ScoreDecoder.forward)
                 t = t.masked_fill(~aux[:, :t.shape[1]], dec.ignore_index)
             return t
@@ -89,8 +93,16 @@ class FTModel(TrOMR):
         dec._mask_padding_tokens = masked
         dec.cross_entropy = ce
         try:
-            return super().forward(inputs, rhythms, pitchs, lifts, articulations, slurs, positions,
-                                   mask, sampling_prob, **kwargs)
+            out = super().forward(inputs, rhythms, pitchs, lifts, articulations, slurs, positions,
+                                  mask, sampling_prob, **kwargs)
+            if self.training and getattr(self, "l2sp", 0) > 0:
+                dev = next(self.parameters()).device
+                if next(iter(self._init.values())).device != dev:
+                    self._init = {n: t.to(dev) for n, t in self._init.items()}
+                pen = sum(((p - self._init[n]) ** 2).sum() for n, p in self.named_parameters()
+                          if p.requires_grad and n in self._init)
+                out["loss"] = out["loss"] + self.l2sp * pen
+            return out
         finally:
             del dec._mask_padding_tokens
             del dec.cross_entropy
@@ -139,6 +151,9 @@ def main():
     ap.add_argument("--save-steps", type=int, default=200)
     ap.add_argument("--max-steps", type=int, default=-1)
     ap.add_argument("--no-bf16", action="store_true")
+    ap.add_argument("--last", action="store_true", help="keep the last weights, not the best eval")
+    ap.add_argument("--l2sp", type=float, default=0.0,
+                    help="L2 pull to the initial weights: + L2SP * sum (w - w0)^2 (h0's drift: 5.0)")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     random.seed(a.seed)
@@ -155,6 +170,10 @@ def main():
     st = torch.load(a.init, map_location="cpu", weights_only=False)
     st = st.get("state", st)
     print(model.load_state_dict(st, strict=False), flush=True)
+    model.l2sp = a.l2sp
+    if a.l2sp > 0:
+        # a copy of the start weights, not a module buffer (not saved); moved to the device on first use
+        model._init = {n: p.detach().clone() for n, p in model.named_parameters()}
     steps_per_epoch = max(1, len(train) // (a.batch * a.accum))
     args = TrainingArguments(
         a.out,
@@ -172,7 +191,7 @@ def main():
         weight_decay=0.05,
         warmup_steps=min(100, steps_per_epoch // 2),
         lr_scheduler_type="cosine",
-        load_best_model_at_end=True,
+        load_best_model_at_end=not a.last,
         metric_for_best_model="eval_accuracy",
         greater_is_better=True,
         report_to=[],
