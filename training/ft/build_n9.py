@@ -12,7 +12,9 @@ extracted tokens (otherwise the two homr runs differ and the staff is left out).
 
 Labels per bar (aux as in build_jobs: 1 full loss, 0 no articulation/slur loss, 2 no loss):
   match              homr's own tokens, aux 1
-  variant (Opus)     homr's own tokens, aux 1 (the print shows homr's reading)
+  variant (Opus)     homr's tokens, aux 2: three checkers saying "the print shows homr's
+                     reading" were wrong where neither candidate was right (pilot, Nr. 1 B 51),
+                     and homr's own output teaches homr nothing
   omr_error (length rule or Opus)
                      corrected from the truth (build_set.correct_bar: pitch-only when the
                      rhythm skeleton agrees, else rewritten with aux 0); bars it cannot write
@@ -173,7 +175,7 @@ def main():
                 nloss, kinds = 0, Counter()
                 for e, r, bl, end in zip(evs, rows, bars, ends):
                     st_ = verdict.get((key, r["page"], r["unit"], r["read_bar"]), r["status"])
-                    if st_ in ("match", "variant"):
+                    if st_ == "match":
                         lines += bl
                         aux += [1] * len(bl)
                         nloss += 1
