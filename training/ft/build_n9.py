@@ -174,7 +174,9 @@ def main():
                 lines, aux = list(prefix), [1] * len(prefix)
                 nloss, kinds = 0, Counter()
                 for e, r, bl, end in zip(evs, rows, bars, ends):
-                    st_ = verdict.get((key, r["page"], r["unit"], r["read_bar"]), r["status"])
+                    st_ = r["status"]
+                    if st_ == "differ":    # an Opus verdict only decides a bar still in doubt
+                        st_ = verdict.get((key, r["page"], r["unit"], r["read_bar"]), st_)
                     if st_ == "match":
                         lines += bl
                         aux += [1] * len(bl)
