@@ -93,6 +93,82 @@ def events_key(ev):
     return tuple(out)
 
 
+def build_synth(a):
+    """LilyPond staffs of music21-corpus music: the source bars are the truth (one staff
+    per page). homr's bar where it equals the source (octave fitted per staff), else
+    corrected from the source; uncorrectable bars no loss."""
+    import glob
+    stats = Counter()
+    index = []
+    for lf in sorted(glob.glob(os.path.join(a.synth, "labels-*.jsonl"))):
+        for lab in map(json.loads, open(lf)):
+            stem = lab["page"][:-4]
+            sj = os.path.join(a.ex, "synth", stem, "staffs.json")
+            if not os.path.exists(sj):
+                stats["synth_not_extracted"] += 1
+                continue
+            res = json.load(open(sj))
+            if "error" in res or len(res.get("staffs", [])) != 1:
+                stats["synth_staffs_not_one"] += 1
+                continue
+            st = res["staffs"][0]
+            prefix, bars, ends = split_bars(st["tokens"])
+            if bars and not bars[-1] and ends[-1] is None:
+                bars, ends = bars[:-1], ends[:-1]
+            src = [tuple(sorted((Fraction(o), m, Fraction(d)) for o, m, d in b)) for b in lab["bars"]]
+            if len(bars) != len(src):
+                stats["synth_barcount"] += 1
+                continue
+            evs = [bar_events(bl) for bl in bars]
+            best = None
+            for sh in (0, -12, 12):
+                n = sum(1 for e, t in zip(evs, src) if e is not None
+                        and tuple((o, m + sh, d) for o, m, d in events_key(e)) == t)
+                if best is None or n > best[0]:
+                    best = (n, sh)
+            sh = best[1]
+            num, den = (int(x) for x in lab["time"].split("/"))
+            full = Fraction(4 * num, den)
+            lines, aux = list(prefix), [1] * len(prefix)
+            nloss = 0
+            for i, (e, t, bl, end) in enumerate(zip(evs, src, bars, ends)):
+                blen = Fraction(lab["partial"]) if i == 0 and lab.get("partial") else full
+                if e is not None and tuple((o, m + sh, d) for o, m, d in events_key(e)) == t:
+                    lines += bl
+                    aux += [1] * len(bl)
+                    nloss += 1
+                    stats["synth_bars_match"] += 1
+                else:
+                    tev = seq_events(t, blen)
+                    c = correct_bar(bl, tev, lab["key"], sh, blen) if tev is not None else None
+                    if c is None:
+                        lines += bl
+                        aux += [2] * len(bl)
+                        stats["synth_bars_uncorrectable"] += 1
+                    else:
+                        lines += c[0]
+                        aux += c[1]
+                        nloss += 1
+                        stats["synth_bars_corrected_" + c[2]] += 1
+                if end is not None:
+                    lines.append(end)
+                    aux.append(1)
+            if nloss < a.min_bars:
+                stats["synth_too_few_bars"] += 1
+                continue
+            name = f"n9-synth-{stem}"
+            tk = os.path.join(a.out, "tok", name + ".tokens")
+            ax = os.path.join(a.out, "tok", name + ".aux")
+            open(tk, "w").write("\n".join(lines) + "\n")
+            open(ax, "w").write("".join(str(x) for x in aux) + "\n")
+            img = os.path.realpath(os.path.join(a.ex, "synth", stem, "staff-0.png"))
+            index.append(f"{img},{os.path.realpath(tk)},{os.path.realpath(ax)}")
+            stats["synth_staff_used"] += 1
+    open(os.path.join(a.out, "index-n9-synth.txt"), "w").write("\n".join(sorted(index)) + "\n")
+    json.dump(dict(sorted(stats.items())), open(os.path.join(a.out, "stats-synth.json"), "w"), indent=1)
+    print(json.dumps(dict(sorted(stats.items())), indent=1))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("ex")
@@ -102,8 +178,13 @@ def main():
     ap.add_argument("--verdicts", nargs="*", default=[])
     ap.add_argument("--exclude-mvts", default="1,5,12,23,14,21,28,46")
     ap.add_argument("--min-bars", type=int, default=2)
+    ap.add_argument("--synth", default="", help="synth_m21 output dir (labels-*.jsonl); staffs read "
+                    "by extract.py into EX/synth/<page>")
     a = ap.parse_args()
     excl = {int(x) for x in a.exclude_mvts.split(",") if x}
+    os.makedirs(os.path.join(a.out, "tok"), exist_ok=True)
+    if a.synth:
+        build_synth(a)
     truth = PR.load_truth()
     verdict = {}
     for f in a.verdicts:
@@ -112,7 +193,7 @@ def main():
                 verdict[(r["print"], r["page"], r["unit"], r["read_bar"])] = r["status"]
     os.makedirs(os.path.join(a.out, "tok"), exist_ok=True)
     stats = Counter()
-    for key in a.prints.split(","):
+    for key in [k for k in a.prints.split(",") if k]:
         units = defaultdict(list)
         for r in map(json.loads, open(os.path.join(a.reg, key, "bars.jsonl"))):
             if r["unit_status"] == "placed":
