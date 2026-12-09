@@ -178,10 +178,14 @@ def main():
     ap.add_argument("--verdicts", nargs="*", default=[])
     ap.add_argument("--exclude-mvts", default="1,5,12,23,14,21,28,46")
     ap.add_argument("--min-bars", type=int, default=2)
+    ap.add_argument("--text-prints", default="nba,nba2", help="prints whose text IS the truth (the "
+                    "NBA): a 'differ' bar there is homr's error, corrected when homr has no more "
+                    "simultaneous notes than the truth (else a voice the registration did not map)")
     ap.add_argument("--synth", default="", help="synth_m21 output dir (labels-*.jsonl); staffs read "
                     "by extract.py into EX/synth/<page>")
     a = ap.parse_args()
     excl = {int(x) for x in a.exclude_mvts.split(",") if x}
+    text_prints = set(a.text_prints.split(","))
     os.makedirs(os.path.join(a.out, "tok"), exist_ok=True)
     if a.synth:
         build_synth(a)
@@ -258,6 +262,14 @@ def main():
                     st_ = r["status"]
                     if st_ == "differ":    # an Opus verdict only decides a bar still in doubt
                         st_ = verdict.get((key, r["page"], r["unit"], r["read_bar"]), st_)
+                    # versionen.md "Bewusste Abweichungen": our text deliberately departs from
+                    # the NBA print at Nr. 10 T. 22 Bc (bar index 20-22 covers a pickup offset)
+                    nba_fix = mvt == 10 and part == "Bc" and 20 <= r.get("truth_bar", -1) <= 22
+                    if st_ == "differ" and key in text_prints and e is not None and "truth_bar" in r \
+                            and not nba_fix:
+                        poly = lambda ev: max(Counter(o for o, _m, _d in ev).values(), default=0)
+                        if poly(events_key(e)) <= poly(tb[r["truth_bar"]]):
+                            st_ = "omr_error"
                     if st_ == "match":
                         lines += bl
                         aux += [1] * len(bl)
