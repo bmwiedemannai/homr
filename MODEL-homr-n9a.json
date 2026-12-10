@@ -1,0 +1,13 @@
+{
+ "files": {
+  "homr/segmentation/segnet_308-3296ccd40960f90ca6ab9c035cca945675d30a0f.onnx": "6ed36640db4ef5d223098b6d5efe4eda97c66b24a2c72faab8a018c749003a8d",
+  "homr/segmentation/segnet_308-3296ccd40960f90ca6ab9c035cca945675d30a0f_fp16.onnx": "60f495496cb41473c0521d0811d8f44b9d5cff892d287974a8aebb3eaee2fa83",
+  "homr/transformer/decoder_pytorch_model_509-2293bba14bfea47d9d28411339362af15fce4c31.onnx": "056af5842aa0e4c2b552fe8e3ff82f6c3ab2ef9408f83514365a504d4d047a12",
+  "homr/transformer/decoder_pytorch_model_509-2293bba14bfea47d9d28411339362af15fce4c31_fp16.onnx": "8894371fe5cf95c8a1d47467f1628230bd83e2d8582728e76087b70bce77d09a",
+  "homr/transformer/encoder_pytorch_model_509-2293bba14bfea47d9d28411339362af15fce4c31.onnx": "cae95101ff6a19c390f4a2c489fae3fc6a0cda5e18681e7cd6909698f8cb1fbd",
+  "homr/transformer/encoder_pytorch_model_509-2293bba14bfea47d9d28411339362af15fce4c31_fp16.onnx": "888a14097e08de023aeb775542bfdeb33339d72d6e6a1aa0e74dd7ddb1d5bcb2"
+ },
+ "state": "/home/tester/git/music/work/hft/models/ha0.pth",
+ "state_sha256": "f8bd9d728176f682d0fc1996ce13ad699c157f1da5762d1f42f15587e53b41b0",
+ "trained": "N9 round A ha0 (homr-n9 d283ebc data, gpuai jobs_n9a.sh, seed 0)"
+}
