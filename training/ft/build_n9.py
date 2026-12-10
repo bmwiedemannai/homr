@@ -40,7 +40,7 @@ PARTITUR = "/home/tester/git/music/partitur-n9/BWV248/gemeinfrei"
 sys.path.insert(0, os.path.join(PARTITUR, "scripts"))
 import print_register as PR  # noqa: E402
 
-MOVEMENTS = json.load(open(os.path.join(PARTITUR, "movements.json")))
+MOVEMENTS = json.load(open(os.environ.get("N9_MOVEMENTS") or os.path.join(PARTITUR, "movements.json")))
 
 
 def seq_events(truth_bar, bar_len):
