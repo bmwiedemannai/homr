@@ -23,19 +23,26 @@ def _reading(clef: str = "G2", key: int = 0, clef_p: float = 0.999, key_p: float
 class TestClefKeyModel(unittest.TestCase):
     def test_a_sure_reading_is_the_prefix(self) -> None:
         self.assertEqual(
-            prefix_of_reading(_reading("C3", -2)), {"clef": "clef_C3", "key": "keySignature_-2"}
+            prefix_of_reading([_reading("C3", -2)]), {"clef": "clef_C3", "key": "keySignature_-2"}
         )
 
     def test_an_unsure_key_is_left_to_the_transformer(self) -> None:
-        self.assertEqual(prefix_of_reading(_reading("F4", 1, key_p=0.9)), {"clef": "clef_F4"})
+        self.assertEqual(prefix_of_reading([_reading("F4", 1, key_p=0.9)]), {"clef": "clef_F4"})
 
     def test_an_unsure_clef_forces_nothing(self) -> None:
-        self.assertIsNone(prefix_of_reading(_reading("C3", 0, clef_p=0.9)))
+        self.assertIsNone(prefix_of_reading([_reading("C3", 0, clef_p=0.9)]))
 
     def test_no_clef_printed_forces_nothing(self) -> None:
-        self.assertIsNone(prefix_of_reading(_reading("none", 2)))
-        self.assertIsNone(prefix_of_reading(_reading("perc", 0)))
-        self.assertIsNone(prefix_of_reading(None))
+        self.assertIsNone(prefix_of_reading([_reading("none", 2)]))
+        self.assertIsNone(prefix_of_reading([_reading("perc", 0)]))
+        self.assertIsNone(prefix_of_reading([]))
+
+    def test_a_grand_staff_gets_the_key_its_staffs_share(self) -> None:
+        self.assertEqual(
+            prefix_of_reading([_reading("G2", 3), _reading("F4", 3)]), {"key": "keySignature_3"}
+        )
+        self.assertIsNone(prefix_of_reading([_reading("C3", 3), _reading("C4", 2)]))
+        self.assertIsNone(prefix_of_reading([_reading("G2", 3), _reading("F4", 3, key_p=0.5)]))
 
     def test_what_the_user_gave_wins(self) -> None:
         given = {"key": "keySignature_3", "time": "timeSignature/4"}
@@ -52,7 +59,7 @@ class TestClefKeyModel(unittest.TestCase):
         key = EncodedSymbol("keySignature_-2", position="upper")
         note = EncodedSymbol("note_4", "C4", "_", "_", "_", "upper")
         later = EncodedSymbol("clef_F4", position="upper")
-        annotate([clef, key, note, later], _reading("C3", -2))
+        annotate([clef, key, note, later], [_reading("C3", -2)])
         self.assertIn("C3 0.999", str(clef.check["model"]))
         self.assertIn("key -2", str(key.check["model"]))
         self.assertNotIn("model", later.check)

@@ -17,8 +17,9 @@ and its key signature (-7..+7), each with its probability. It is given a straigh
 piece of the page around the staff, from 1.5 staff spaces before its start to 20.5
 after it, 6 spaces above and below its middle line, at 8 pixels per staff space.
 Where it is sure (CLEF_SURE, KEY_SURE) and sees a clef, its clef and key are forced; a
-line whose start shows no clef (later lines of some prints) and a grand staff are left
-to the transformer. A prefix the user gave (--prefix) wins. The clef and key symbols of
+line whose start shows no clef (later lines of some prints) is left to the transformer;
+a grand staff gets the key only (its decoder prefix has no clef), where both of its
+staffs show the same one. A prefix the user gave (--prefix) wins. The clef and key symbols of
 the line carry what the model read in their check ("model").
 """
 
@@ -174,22 +175,34 @@ def cut_line_start(
 
 def read_line(
     model: ClefKeyModel, image: NDArray, staff: Staff, to_image: PointMapping
-) -> LineReading | None:
-    """The model's reading of the start of one line of a single staff (None for a grand
-    staff: its lines are left to the transformer)."""
-    if not staff.grid or len(staff.grid[0].y) != LINES_PER_STAFF or staff.is_grandstaff:
-        return None
-    piece = cut_line_start(image, staff, 0, to_image)
-    return model.read(piece) if piece is not None else None
+) -> list[LineReading]:
+    """The model's reading of the start of one line: [reading] for a single staff,
+    [upper, lower] for a grand staff, [] where it cannot be cut."""
+    if not staff.grid:
+        return []
+    firsts = (0, LINES_PER_STAFF) if len(staff.grid[0].y) >= 2 * LINES_PER_STAFF else (0,)
+    readings = []
+    for first in firsts:
+        piece = cut_line_start(image, staff, first, to_image)
+        if piece is None:
+            return []
+        readings.append(model.read(piece))
+    return readings
 
 
-def prefix_of_reading(reading: LineReading | None) -> dict[str, str] | None:
-    """The decoder prefix the model's reading of a line asks for, or None."""
-    if reading is None or reading.clef not in MIDDLE or reading.clef_p < CLEF_SURE:
+def prefix_of_reading(readings: list[LineReading]) -> dict[str, str] | None:
+    """The decoder prefix the model's reading of a line asks for, or None. A single staff
+    gets its clef and key where the model is sure of them; a grand staff its key only
+    (it starts with two clefs), where both of its staffs show the same one."""
+    if not readings or any(r.clef not in MIDDLE or r.clef_p < CLEF_SURE for r in readings):
         return None
-    prefix = {"clef": "clef_" + reading.clef}
-    if reading.key_p >= KEY_SURE:
-        prefix["key"] = f"keySignature_{reading.key}"
+    sure_keys = {r.key for r in readings if r.key_p >= KEY_SURE}
+    key_sure = len(sure_keys) == 1 and all(r.key_p >= KEY_SURE for r in readings)
+    if len(readings) > 1:
+        return {"key": f"keySignature_{readings[0].key}"} if key_sure else None
+    prefix = {"clef": "clef_" + readings[0].clef}
+    if key_sure:
+        prefix["key"] = f"keySignature_{readings[0].key}"
     return prefix
 
 
@@ -202,10 +215,11 @@ def merge_prefix(given: dict[str, str] | None, read: dict[str, str] | None) -> d
     return merged
 
 
-def annotate(symbols: list[EncodedSymbol], reading: LineReading | None) -> None:
+def annotate(symbols: list[EncodedSymbol], readings: list[LineReading]) -> None:
     """Write what the model read into the check of the line's first clef and key."""
-    if reading is None:
+    if not readings:
         return
+    reading = readings[0]
     for start in ("clef", "keySignature"):
         for s in symbols:
             if s.rhythm.startswith(("note", "rest")):
