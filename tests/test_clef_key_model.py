@@ -75,3 +75,25 @@ class TestClefKeyModel(unittest.TestCase):
 
     def test_the_model_input_size(self) -> None:
         self.assertEqual((2 * HALF_HEIGHT * PX_SP, WIDTH * PX_SP), (96, 176))
+
+
+class TestVoiceGuard(unittest.TestCase):
+    def test_one_line_against_its_voice_is_not_forced(self) -> None:
+        from homr.clef_key_model import voice_prefixes
+
+        lines = [[_reading("F4", 3)] for _ in range(5)] + [[_reading("C3", 3)]]
+        prefixes = voice_prefixes(lines)
+        self.assertEqual(prefixes[0], {"clef": "clef_F4", "key": "keySignature_3"})
+        self.assertEqual(prefixes[5], {"key": "keySignature_3"})
+
+    def test_a_voice_without_a_clear_majority_is_forced_line_by_line(self) -> None:
+        from homr.clef_key_model import voice_prefixes
+
+        lines = [[_reading("C4", 0)], [_reading("F4", 0)], [_reading("C4", 0)], [_reading("F4", 0)]]
+        self.assertEqual([p["clef"] for p in voice_prefixes(lines)], ["clef_C4", "clef_F4", "clef_C4", "clef_F4"])
+
+    def test_a_short_voice_is_not_guarded(self) -> None:
+        from homr.clef_key_model import voice_prefixes
+
+        lines = [[_reading("G2", 1)], [_reading("C1", 1)]]
+        self.assertEqual([p["clef"] for p in voice_prefixes(lines)], ["clef_G2", "clef_C1"])

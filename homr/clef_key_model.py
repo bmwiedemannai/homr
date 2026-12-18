@@ -23,12 +23,14 @@ staffs show the same one. A prefix the user gave (--prefix) wins. The clef and k
 the line carry what the model read in their check ("model").
 """
 
+from collections import Counter
 from dataclasses import dataclass
 
 import cv2
 import numpy as np
 
 from homr.model import Staff
+from homr.simple_logging import eprint
 from homr.point_mapping import PointMapping
 from homr.transformer.vocabulary import EncodedSymbol, is_lower_position
 from homr.type_definitions import NDArray
@@ -204,6 +206,42 @@ def prefix_of_reading(readings: list[LineReading]) -> dict[str, str] | None:
     if key_sure:
         prefix["key"] = f"keySignature_{readings[0].key}"
     return prefix
+
+
+VOICE_MIN = 2  # sure readings of a voice's other lines needed for its majority,
+VOICE_SHARE = 0.75  # and the share of them that must agree
+
+
+def _majority(values: list) -> object | None:
+    if len(values) < VOICE_MIN:
+        return None
+    value, count = Counter(values).most_common(1)[0]
+    return value if count >= VOICE_SHARE * len(values) else None
+
+
+def voice_prefixes(lines: list[list[LineReading]]) -> list[dict[str, str] | None]:
+    """The prefix of each line of one voice (its lines in reading order), with a guard: a
+    line's clef or key is not forced where the model surely read the voice's other lines
+    with another one (most of them agreeing). A part keeps its clef and key from line to
+    line, so one line that stands out is more likely a misreading than a change; there
+    the transformer's own reading stays. (BGA, BWV 248 Nr. 43: one printed bass clef read
+    as C3 with 0.999 among bass clefs read as F4.)"""
+    prefixes = [prefix_of_reading(readings) for readings in lines]
+    for i, prefix in enumerate(prefixes):
+        if not prefix:
+            continue
+        others = [p for j, p in enumerate(prefixes) if j != i and p]
+        for field in ("clef", "key"):
+            if field not in prefix:
+                continue
+            majority = _majority([p[field] for p in others if field in p])
+            if majority is not None and majority != prefix[field]:
+                eprint("Clef/key model: line", i, "of the voice reads", prefix[field],
+                       "against", majority, "on its other lines: not forced")
+                del prefix[field]
+        if not prefix:
+            prefixes[i] = None
+    return prefixes
 
 
 def merge_prefix(given: dict[str, str] | None, read: dict[str, str] | None) -> dict[str, str] | None:

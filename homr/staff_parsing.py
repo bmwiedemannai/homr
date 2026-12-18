@@ -482,6 +482,22 @@ def parse_staffs(
     clefs: dict[tuple[int, int], list[octave_clefs.ClefFinding]] = {}
     # staffs of the page which are not read here still limit how far a staff image reaches
     regions = StaffRegions(all_staffs if all_staffs is not None else staffs)
+    # the model reads every line's start first: the lines of a voice check each other
+    model_prefix: dict[tuple[int, int], dict[str, str] | None] = {}
+    model_readings: dict[tuple[int, int], list[clef_key_model.LineReading]] = {}
+    if clef_key is not None:
+        for voice in range(number_of_voices):
+            keys = [k for k, row in enumerate(staffs) if voice in parts[k]]
+            for k in keys:
+                staff = staffs[k].staffs[parts[k].index(voice)]
+                model_readings[(k, voice)] = clef_key_model.read_line(
+                    clef_key[0], clef_key[1], staff, page_to_input_image
+                )
+            groups = [keys] if lines_belong_together else [[k] for k in keys]
+            for group in groups:
+                found = clef_key_model.voice_prefixes([model_readings[(k, voice)] for k in group])
+                for k, prefix in zip(group, found, strict=True):
+                    model_prefix[(k, voice)] = prefix
     for voice in range(number_of_voices):
         for staff_index, row in enumerate(staffs):
             if voice not in parts[staff_index]:
@@ -496,8 +512,8 @@ def parse_staffs(
             )
             readings: list[clef_key_model.LineReading] = []
             if clef_key is not None:
-                readings = clef_key_model.read_line(clef_key[0], clef_key[1], staff, page_to_input_image)
-                prefix = clef_key_model.merge_prefix(prefix, clef_key_model.prefix_of_reading(readings))
+                readings = model_readings[(staff_index, voice)]
+                prefix = clef_key_model.merge_prefix(prefix, model_prefix[(staff_index, voice)])
                 eprint("Clef/key model, staff", i, ":",
                        " / ".join(r.describe() for r in readings) or "not read", "-> prefix", prefix)
             result_staff = parse_staff_image(
