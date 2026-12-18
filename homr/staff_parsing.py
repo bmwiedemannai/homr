@@ -494,12 +494,12 @@ def parse_staffs(
             prefix = prefix_of_voice(
                 getattr(config, "prefix", None), voice, number_of_voices, lines_belong_together
             )
-            reading = None
+            readings: list[clef_key_model.LineReading] = []
             if clef_key is not None:
-                reading = clef_key_model.read_line(clef_key[0], clef_key[1], staff, page_to_input_image)
-                prefix = clef_key_model.merge_prefix(prefix, clef_key_model.prefix_of_reading(reading))
-                eprint("Clef/key model, staff", i, ":", reading.describe() if reading else "not read",
-                       "-> prefix", prefix)
+                readings = clef_key_model.read_line(clef_key[0], clef_key[1], staff, page_to_input_image)
+                prefix = clef_key_model.merge_prefix(prefix, clef_key_model.prefix_of_reading(readings))
+                eprint("Clef/key model, staff", i, ":",
+                       " / ".join(r.describe() for r in readings) or "not read", "-> prefix", prefix)
             result_staff = parse_staff_image(
                 debug,
                 i,
@@ -510,7 +510,7 @@ def parse_staffs(
                 page_to_input_image,
                 prefix=prefix,
             )
-            clef_key_model.annotate(result_staff, reading)
+            clef_key_model.annotate(result_staff, readings)
             record_candidates(config, i, staff_index, voice, result_staff)
             i += 1
             if len(result_staff) == 0:

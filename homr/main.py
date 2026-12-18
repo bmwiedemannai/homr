@@ -302,6 +302,7 @@ def process_image(
                     all_staffs=multi_staffs,
                     octave_clef_image=octave_clef_image,
                     repair_tuplets=config.repair_tuplets,
+                    clef_key=clef_key,
                 )
             eprint("Writing XML", result_staffs)
             xml = generate_xml(xml_generator_args, result_staffs, title)
