@@ -5,7 +5,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from homr import constants, octave_clefs
+from homr import clef_key_model, constants, octave_clefs
 from homr.debug import Debug
 from homr.image_utils import crop_image_and_return_new_top
 from homr.model import MultiStaff, Staff
@@ -442,6 +442,7 @@ def parse_staffs(
     all_staffs: list[MultiStaff] | None = None,
     octave_clef_image: NDArray | None = None,
     repair_tuplets: bool = False,
+    clef_key: "tuple[clef_key_model.ClefKeyModel, NDArray] | None" = None,
 ) -> list[list[EncodedSymbol]]:
     """
     Dewarps each staff and then runs it through an algorithm which extracts
@@ -454,6 +455,9 @@ def parse_staffs(
     clefs with an 8 below them are looked for in it, see homr/octave_clefs.py.
 
     repair_tuplets: see homr/tuplet_repair.py.
+
+    clef_key: a model which reads every line's clef and key signature again, with the
+    grayscale image the user provided, see homr/clef_key_model.py.
     """
     parts = [tuple(range(len(row.staffs))) for row in staffs]
     lines_belong_together = True
@@ -475,6 +479,7 @@ def parse_staffs(
     i = 0
     results: dict[tuple[int, int], list[EncodedSymbol]] = {}
     clefs: dict[tuple[int, int], list[octave_clefs.ClefFinding]] = {}
+    clef_key_readings: dict[tuple[int, int], dict[str, clef_key_model.LineReading]] = {}
     # staffs of the page which are not read here still limit how far a staff image reaches
     regions = StaffRegions(all_staffs if all_staffs is not None else staffs)
     for voice in range(number_of_voices):
@@ -504,10 +509,24 @@ def parse_staffs(
                 eprint("Skipping empty staff", i - 1)
                 continue
             results[(staff_index, voice)] = result_staff
+            if clef_key is not None:
+                clef_key_readings[(staff_index, voice)] = clef_key_model.read_line(
+                    clef_key[0], clef_key[1], staff, result_staff, page_to_input_image
+                )
             if octave_clef_image is not None:
                 clefs[(staff_index, voice)] = octave_clefs.examine_line(
                     octave_clef_image, staff, result_staff, page_to_input_image, debug.clefs_keys
                 )
+
+    if clef_key is not None:
+        # before the octave clefs: they lower the notes of the clef as it is then
+        read = [(key[1], (results[key], clef_key_readings[key])) for key in sorted(results)]
+        if lines_belong_together:
+            for voice in range(number_of_voices):
+                clef_key_model.correct_voice([line for v, line in read if v == voice])
+        else:
+            for _, line in read:
+                clef_key_model.correct_voice([line])
 
     if octave_clef_image is not None:
         lines = [(key[1], (results[key], clefs[key])) for key in sorted(results)]

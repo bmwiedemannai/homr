@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
-from homr import color_adjust, download_utils
+from homr import clef_key_model, color_adjust, download_utils
 from homr.autocrop import autocrop_with_offset
 from homr.bar_line_detection import (
     detect_bar_lines,
@@ -204,6 +204,8 @@ class ProcessingConfig:
     # lost its lower staff, its section is read again with single staffs (orchestral
     # scores), see system_repair.split_braced_staffs
     split_braces_from: int = 0
+    # --clef-key-model: read every line's clef and key again, see homr/clef_key_model.py
+    clef_key_model: str | None = None
 
 
 def process_image(
@@ -245,9 +247,14 @@ def process_image(
             sections = layout.split_into_sections(multi_staffs)
 
         octave_clef_image = None
-        if config.octave_clefs:
+        clef_key = None
+        if config.octave_clefs or config.clef_key_model:
             # the 8 is small: look for it in the image as it came, not in the resized page
-            octave_clef_image = cv2.cvtColor(cv2.imread(image_path), cv2.COLOR_BGR2GRAY)
+            gray_input = cv2.cvtColor(cv2.imread(image_path), cv2.COLOR_BGR2GRAY)
+            if config.octave_clefs:
+                octave_clef_image = gray_input
+            if config.clef_key_model:
+                clef_key = (clef_key_model.cached(config.clef_key_model), gray_input)
 
         transformer_config = Config()
         transformer_config.use_gpu_inference = config.transformer_use_gpu
@@ -276,6 +283,7 @@ def process_image(
                 all_staffs=multi_staffs,
                 octave_clef_image=octave_clef_image,
                 repair_tuplets=config.repair_tuplets,
+                clef_key=clef_key,
             )
             if lost_lower_staffs(section, result_staffs, config.split_braces_from):
                 # a brace of an orchestral score joins two staffs of one instrument: read
@@ -578,6 +586,14 @@ def main() -> None:
         "lines of the part which start with this clef.",
     )
     parser.add_argument(
+        "--clef-key-model",
+        default=None,
+        help="An ONNX model (inkmap's clefkey reader, page-image variant) which reads the "
+        "clef and key signature at the start of every line again. Where it is sure and the "
+        "transformer read something else, the clef or key is replaced and the notes follow "
+        "(see homr/clef_key_model.py); the clef and key elements carry what it read.",
+    )
+    parser.add_argument(
         "--repair-tuplets",
         action="store_true",
         help="Brings a measure which is too short or too long to the usual length by the "
@@ -685,6 +701,7 @@ def main() -> None:
         max(0, args.alternatives),
         args.alternative_margin,
         args.split_braces_from,
+        args.clef_key_model,
     )
 
     xml_generator_args = XmlGeneratorArguments(
