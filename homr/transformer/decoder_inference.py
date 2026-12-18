@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -6,8 +7,80 @@ import onnxruntime as ort
 from homr.onnx_providers import gpu_providers
 from homr.simple_logging import eprint
 from homr.transformer.configs import Config
-from homr.transformer.vocabulary import EncodedSymbol
+from homr.transformer.vocabulary import EncodedSymbol, empty, nonote
 from homr.type_definitions import NDArray
+
+
+@dataclass(frozen=True)
+class StaffPrefix:
+    """The clef and key signature a staff is known to start with as rhythm tokens, e.g.
+    "clef_C1" and "keySignature_2". None if not known."""
+
+    clef: str | None = None
+    key: str | None = None
+
+
+# One decoder step: rhythm, pitch, lift, position, articulation, slur
+Samples = tuple[NDArray, NDArray, NDArray, NDArray, NDArray, NDArray]
+
+
+MAX_FORCED = 4  # clefs and keys per staff, so that a decoder which repeats a clef can't loop
+
+
+class _Prefix:
+    """
+    Makes a staff start with the given clef and key. Until the first symbol which isn't a clef,
+    key or time signature, a clef or key the decoder chooses is replaced by the given one and
+    a missing one is inserted.
+    """
+
+    def __init__(self, prefix: StaffPrefix, config: Config) -> None:
+        self.config = config
+        given = {"clef": prefix.clef, "keySignature": prefix.key}
+        self.want = {k: v for k, v in given.items() if v in config.rhythm_vocab}
+        self.done: set[str] = set()
+        self.active = True
+        self.forced = 0
+        self.inv = {v: k for k, v in config.rhythm_vocab.items()}
+
+    def _tokens(self, kind: str) -> Samples:
+        """The symbol as it's written in the training data."""
+        self.forced += 1
+        cfg = self.config
+        field = empty if kind == "clef" else nonote
+        position = "upper" if kind == "clef" else nonote
+        return (
+            np.array([[cfg.rhythm_vocab[self.want[kind]]]]),
+            np.array([[cfg.pitch_vocab[field]]]),
+            np.array([[cfg.lift_vocab[field]]]),
+            np.array([[cfg.position_vocab[position]]]),
+            np.array([[cfg.articulation_vocab[field]]]),
+            np.array([[cfg.slur_vocab[field]]]),
+        )
+
+    def choose(self, rhythm: int) -> Samples | None:
+        """The samples to use instead of the decoder's, None to keep the decoder's."""
+        if not self.active or self.forced == MAX_FORCED:
+            return None
+        token = self.inv[rhythm]
+        if token == "chord":  # joins the two clefs of a grand staff
+            return None
+        kind = token.split("_")[0]
+        if kind in ("clef", "keySignature"):
+            self.done.add(kind)
+            wanted = self.want.get(kind)
+            # clef_G2_8vb is fine if clef_G2 is wanted, the prefix doesn't know the octave
+            if wanted is not None and token != wanted and not token.startswith(wanted + "_8v"):
+                return self._tokens(kind)
+            return None
+        # Insert what is missing in the order of the training data: clef, key, time
+        if rhythm != self.config.eos_token:
+            for missing, wanted in self.want.items():
+                if missing not in self.done and wanted != "keySignature_0":
+                    self.done.add(missing)
+                    return self._tokens(missing)
+        self.active = token.startswith("timeSignature")
+        return None
 
 
 class ScoreDecoder:
@@ -52,8 +125,11 @@ class ScoreDecoder:
         self,
         start_tokens: NDArray,
         nonote_tokens: NDArray,
+        prefix: StaffPrefix | None = None,
         **kwargs: Any,
     ) -> list[EncodedSymbol]:
+        """prefix: the clef and key the staff has to start with. It holds only one clef, so
+        don't pass a clef for a grand staff."""
         num_dims = len(start_tokens.shape)
 
         if num_dims == 1:
@@ -72,6 +148,7 @@ class ScoreDecoder:
         context_reduced = kwargs["context"][:, :1]
 
         symbols: list[EncodedSymbol] = []
+        forcing = _Prefix(prefix, self.config) if prefix is not None else None
 
         for step in range(self.max_seq_len):
             x_lift = out_lift[:, -1:]  # for all: shape=(1,1)
@@ -122,6 +199,11 @@ class ScoreDecoder:
             articulation_sample = np.array([[articulationsp[:, -1, :].argmax()]])
             slur_sample = np.array([[slursp[:, -1, :].argmax()]])
             position_sample = np.array([[positionsp[:, -1, :].argmax()]])
+
+            forced = forcing.choose(int(rhythm_sample[0][0])) if forcing else None
+            if forced is not None:
+                rhythm_sample, pitch_sample, lift_sample, position_sample = forced[:4]
+                articulation_sample, slur_sample = forced[4:]
 
             lift_token = detokenize(lift_sample, self.inv_lift_vocab)
             pitch_token = detokenize(pitch_sample, self.inv_pitch_vocab)
