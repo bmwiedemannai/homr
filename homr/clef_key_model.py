@@ -241,7 +241,31 @@ def voice_prefixes(lines: list[list[LineReading]]) -> list[dict[str, str] | None
                 del prefix[field]
         if not prefix:
             prefixes[i] = None
+    _inherit_on_lines_without_clef(lines, prefixes)
     return prefixes
+
+
+def _inherit_on_lines_without_clef(lines: list[list[LineReading]], prefixes: list[dict[str, str] | None]) -> None:
+    """A line the model surely reads as printing no clef continues its voice (voice stacks
+    cut lines from the middle of a system; old prints leave clefs out on later systems):
+    the clef and key in effect are those of the voice's previous line with a prefix. A key
+    signature printed on that line (a sure one other than none) wins over the inherited key.
+    Without such a previous line nothing is forced. Grand staffs are left alone. (BGA, BWV 248
+    Nr. 28 B-01: a bass line starting mid-system was read G2 and lost 6 bars.)"""
+    last: dict[str, str] | None = None
+    for i, readings in enumerate(lines):
+        no_clef = len(readings) == 1 and readings[0].clef == "none" and readings[0].clef_p >= CLEF_SURE
+        if no_clef and last and "clef" in last and prefixes[i] is None:
+            inherited = {"clef": last["clef"]}
+            r = readings[0]
+            if r.key != 0 and r.key_p >= KEY_SURE:
+                inherited["key"] = f"keySignature_{r.key}"
+            elif "key" in last:
+                inherited["key"] = last["key"]
+            eprint("Clef/key model: line", i, "of the voice prints no clef: continues with", inherited)
+            prefixes[i] = inherited
+        if prefixes[i] and "clef" in prefixes[i]:
+            last = prefixes[i]
 
 
 def merge_prefix(given: dict[str, str] | None, read: dict[str, str] | None) -> dict[str, str] | None:

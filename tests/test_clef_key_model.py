@@ -97,3 +97,28 @@ class TestVoiceGuard(unittest.TestCase):
 
         lines = [[_reading("G2", 1)], [_reading("C1", 1)]]
         self.assertEqual([p["clef"] for p in voice_prefixes(lines)], ["clef_G2", "clef_C1"])
+
+    def test_a_line_without_clef_continues_its_voice(self) -> None:
+        from homr.clef_key_model import voice_prefixes
+
+        lines = [[_reading("F4", 2)], [_reading("none", 0, clef_p=1.0)]]
+        self.assertEqual(voice_prefixes(lines)[1], {"clef": "clef_F4", "key": "keySignature_2"})
+
+    def test_a_key_printed_on_a_line_without_clef_wins(self) -> None:
+        from homr.clef_key_model import voice_prefixes
+
+        lines = [[_reading("C4", 2)], [_reading("none", 3, clef_p=1.0)]]
+        self.assertEqual(voice_prefixes(lines)[1], {"clef": "clef_C4", "key": "keySignature_3"})
+
+    def test_a_first_line_without_clef_forces_nothing(self) -> None:
+        from homr.clef_key_model import voice_prefixes
+
+        lines = [[_reading("none", 0, clef_p=1.0)], [_reading("G2", 1)]]
+        self.assertIsNone(voice_prefixes(lines)[0])
+
+    def test_an_unsure_no_clef_reading_inherits_nothing(self) -> None:
+        from homr.clef_key_model import voice_prefixes
+
+        lines = [[_reading("F4", 2)], [_reading("none", 0, clef_p=0.9)]]
+        self.assertIsNone(voice_prefixes(lines)[1])
+
