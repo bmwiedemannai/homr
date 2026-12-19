@@ -511,9 +511,13 @@ def parse_staffs(
                 getattr(config, "prefix", None), voice, number_of_voices, lines_belong_together
             )
             readings: list[clef_key_model.LineReading] = []
+            continued = None
             if clef_key is not None:
                 readings = model_readings[(staff_index, voice)]
-                prefix = clef_key_model.merge_prefix(prefix, model_prefix[(staff_index, voice)])
+                read, continued = clef_key_model.split_continued(model_prefix[(staff_index, voice)])
+                if continued and prefix:
+                    continued = {k: v for k, v in continued.items() if k not in prefix} or None
+                prefix = clef_key_model.merge_prefix(prefix, read)
                 eprint("Clef/key model, staff", i, ":",
                        " / ".join(r.describe() for r in readings) or "not read", "-> prefix", prefix)
             result_staff = parse_staff_image(
@@ -528,6 +532,8 @@ def parse_staffs(
             )
             clef_key_model.annotate(result_staff, readings)
             record_candidates(config, i, staff_index, voice, result_staff)
+            if continued:
+                clef_key_model.reclef_line(result_staff, continued)
             i += 1
             if len(result_staff) == 0:
                 eprint("Skipping empty staff", i - 1)

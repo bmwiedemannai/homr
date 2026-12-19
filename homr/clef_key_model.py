@@ -17,10 +17,11 @@ and its key signature (-7..+7), each with its probability. It is given a straigh
 piece of the page around the staff, from 1.5 staff spaces before its start to 20.5
 after it, 6 spaces above and below its middle line, at 8 pixels per staff space.
 Where it is sure (CLEF_SURE, KEY_SURE) and sees a clef, its clef and key are forced; a
-line whose start shows no clef (later lines of some prints) is left to the transformer;
-a grand staff gets the key only (its decoder prefix has no clef), where both of its
-staffs show the same one. A prefix the user gave (--prefix) wins. The clef and key symbols of
-the line carry what the model read in their check ("model").
+line whose start surely shows no clef (later lines of some prints, voice stacks) continues
+the clef and key of its voice's previous line: it is read freely and its notes are moved to
+them afterwards (reclef_line); a grand staff gets the key only (its decoder prefix has no
+clef), where both of its staffs show the same one. A prefix the user gave (--prefix) wins.
+The clef and key symbols of the line carry what the model read in their check ("model").
 """
 
 from collections import Counter
@@ -32,7 +33,7 @@ import numpy as np
 from homr.model import Staff
 from homr.simple_logging import eprint
 from homr.point_mapping import PointMapping
-from homr.transformer.vocabulary import EncodedSymbol, is_lower_position
+from homr.transformer.vocabulary import EncodedSymbol, empty, is_lower_position
 from homr.type_definitions import NDArray
 
 CLEFS = ["G2", "G1", "C1", "C2", "C3", "C4", "C5", "F3", "F4", "F5", "perc", "none"]
@@ -41,6 +42,7 @@ KEYS = list(range(-7, 8))
 
 CLEF_SURE = 0.98  # the model's probability needed to force its clef,
 KEY_SURE = 0.98  # and its key signature
+CONTINUED = "continued"  # marks the prefix a line without clef continues from its voice
 
 PX_SP = 8  # the model's resolution: pixels per staff space
 BEFORE = 1.5  # staff spaces before the start of the staff,
@@ -245,16 +247,21 @@ def voice_prefixes(lines: list[list[LineReading]]) -> list[dict[str, str] | None
     return prefixes
 
 
-def _inherit_on_lines_without_clef(lines: list[list[LineReading]], prefixes: list[dict[str, str] | None]) -> None:
+def _inherit_on_lines_without_clef(
+    lines: list[list[LineReading]], prefixes: list[dict[str, str] | None]
+) -> None:
     """A line the model surely reads as printing no clef continues its voice (voice stacks
     cut lines from the middle of a system; old prints leave clefs out on later systems):
     the clef and key in effect are those of the voice's previous line with a prefix. A key
     signature printed on that line (a sure one other than none) wins over the inherited key.
-    Without such a previous line nothing is forced. Grand staffs are left alone. (BGA, BWV 248
-    Nr. 28 B-01: a bass line starting mid-system was read G2 and lost 6 bars.)"""
+    Without such a previous line nothing is forced. Grand staffs are left alone. The prefix is
+    marked CONTINUED: the line is read freely and moved to it afterwards (split_continued).
+    (BGA, BWV 248 Nr. 28 B-01: a bass line starting mid-system was read G2 and lost 6 bars.)"""
     last: dict[str, str] | None = None
     for i, readings in enumerate(lines):
-        no_clef = len(readings) == 1 and readings[0].clef == "none" and readings[0].clef_p >= CLEF_SURE
+        no_clef = (
+            len(readings) == 1 and readings[0].clef == "none" and readings[0].clef_p >= CLEF_SURE
+        )
         if no_clef and last and "clef" in last and prefixes[i] is None:
             inherited = {"clef": last["clef"]}
             r = readings[0]
@@ -262,13 +269,99 @@ def _inherit_on_lines_without_clef(lines: list[list[LineReading]], prefixes: lis
                 inherited["key"] = f"keySignature_{r.key}"
             elif "key" in last:
                 inherited["key"] = last["key"]
-            eprint("Clef/key model: line", i, "of the voice prints no clef: continues with", inherited)
+            eprint("Clef/key model: line", i, "of the voice prints no clef: continues with",
+                   inherited)
+            inherited[CONTINUED] = "yes"
             prefixes[i] = inherited
         if prefixes[i] and "clef" in prefixes[i]:
             last = prefixes[i]
 
 
-def merge_prefix(given: dict[str, str] | None, read: dict[str, str] | None) -> dict[str, str] | None:
+def split_continued(
+    read: dict[str, str] | None,
+) -> tuple[dict[str, str] | None, dict[str, str] | None]:
+    """(prefix to force, clef and key to move the line to afterwards). A clef and key a line
+    without clef continues are not given to the transformer: on such a line it takes the clef
+    token but keeps reading the notes as with the clef it would have written (BGA, BWV 248
+    Nr. 5 S: C1 forced, every note a third high, read as G2; 19 Dec 2026). The line is read
+    freely and moved to the continued clef and key afterwards (reclef_line)."""
+    if read and read.get(CONTINUED):
+        return None, {k: v for k, v in read.items() if k != CONTINUED}
+    return read, None
+
+
+STEPS = "CDEFGAB"
+SHARPS_ORDER = "FCGDAEB"  # flats in reverse
+MAX_OCTAVE = 9  # the transformer's pitches: C0..B9
+
+
+def _step_number(pitch: str) -> int | None:
+    if len(pitch) < 2 or pitch[0] not in STEPS or not pitch[1:].isdigit():  # noqa: PLR2004
+        return None
+    return int(pitch[1:]) * 7 + STEPS.index(pitch[0])
+
+
+def _key_lift(fifths: int, step: str) -> str:
+    """The lift a key signature gives a note on this step."""
+    if fifths > 0 and step in SHARPS_ORDER[:fifths]:
+        return "#"
+    if fifths < 0 and step in SHARPS_ORDER[::-1][:-fifths]:
+        return "b"
+    return empty
+
+
+def reclef_line(symbols: list[EncodedSymbol], continued: dict[str, str]) -> None:
+    """Moves a line the transformer read freely to the clef and key it continues: every note
+    keeps its place on the staff and is read again with the continued clef; a note which only
+    followed the key signature the transformer wrote follows the continued one, a note with an
+    accidental of its own keeps it. Stops at a clef within the line (one printed there). A
+    line whose start the transformer wrote without a clef is left alone. The clef gets
+    "continued" (written -> continued clef and key) in its check."""
+    start = key_at = None
+    for i, s in enumerate(symbols):
+        if s.rhythm.startswith(("note", "rest")):
+            break
+        if is_lower_position(s.position):
+            continue
+        if start is None and s.rhythm.startswith("clef_"):
+            start = i
+        elif start is not None and key_at is None and s.rhythm.startswith("keySignature_"):
+            key_at = i
+    old_clef = symbols[start].rhythm[len("clef_") :] if start is not None else ""
+    new_clef = continued["clef"][len("clef_") :] if "clef" in continued else old_clef
+    if old_clef not in MIDDLE or new_clef not in MIDDLE:
+        eprint("Clef/key model: no clef at the line's start to move its notes from: left as read")
+        return
+    assert start is not None
+    old_key = int(symbols[key_at].rhythm[len("keySignature_") :]) if key_at is not None else 0
+    new_key = int(continued["key"][len("keySignature_") :]) if "key" in continued else old_key
+    shift = _step_number(MIDDLE[new_clef]) - _step_number(MIDDLE[old_clef])  # type: ignore
+    for s in symbols[start + 1 :]:
+        if s.rhythm.startswith("clef"):
+            break
+        number = _step_number(s.pitch)
+        if not s.rhythm.startswith("note") or is_lower_position(s.position) or number is None:
+            continue
+        if not 0 <= (number + shift) // 7 <= MAX_OCTAVE:
+            continue
+        pitch = STEPS[(number + shift) % 7] + str((number + shift) // 7)
+        if s.lift == _key_lift(old_key, s.pitch[0]):
+            s.lift = _key_lift(new_key, pitch[0])
+        s.pitch = pitch
+    symbols[start].rhythm = "clef_" + new_clef
+    symbols[start].check["continued"] = f"{old_clef} {old_key} -> {new_clef} {new_key}"
+    if "key" in continued:
+        if key_at is not None:
+            symbols[key_at].rhythm = continued["key"]
+        else:
+            key = EncodedSymbol(continued["key"], position=symbols[start].position)
+            symbols.insert(start + 1, key)
+    eprint("Clef/key model: line read freely as", old_clef, old_key, "moved to", new_clef, new_key)
+
+
+def merge_prefix(
+    given: dict[str, str] | None, read: dict[str, str] | None
+) -> dict[str, str] | None:
     """What the user gave (--prefix) wins; the model's reading fills in the rest."""
     if not read:
         return given

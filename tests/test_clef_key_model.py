@@ -102,13 +102,19 @@ class TestVoiceGuard(unittest.TestCase):
         from homr.clef_key_model import voice_prefixes
 
         lines = [[_reading("F4", 2)], [_reading("none", 0, clef_p=1.0)]]
-        self.assertEqual(voice_prefixes(lines)[1], {"clef": "clef_F4", "key": "keySignature_2"})
+        self.assertEqual(
+            voice_prefixes(lines)[1],
+            {"clef": "clef_F4", "key": "keySignature_2", "continued": "yes"},
+        )
 
     def test_a_key_printed_on_a_line_without_clef_wins(self) -> None:
         from homr.clef_key_model import voice_prefixes
 
         lines = [[_reading("C4", 2)], [_reading("none", 3, clef_p=1.0)]]
-        self.assertEqual(voice_prefixes(lines)[1], {"clef": "clef_C4", "key": "keySignature_3"})
+        self.assertEqual(
+            voice_prefixes(lines)[1],
+            {"clef": "clef_C4", "key": "keySignature_3", "continued": "yes"},
+        )
 
     def test_a_first_line_without_clef_forces_nothing(self) -> None:
         from homr.clef_key_model import voice_prefixes
@@ -122,3 +128,65 @@ class TestVoiceGuard(unittest.TestCase):
         lines = [[_reading("F4", 2)], [_reading("none", 0, clef_p=0.9)]]
         self.assertIsNone(voice_prefixes(lines)[1])
 
+
+
+def _line(*tokens: tuple[str, str, str]) -> list[EncodedSymbol]:
+    return [EncodedSymbol(rhythm, pitch, lift) for rhythm, pitch, lift in tokens]
+
+
+class TestContinuedClef(unittest.TestCase):
+    def test_a_continued_prefix_is_not_given_to_the_transformer(self) -> None:
+        from homr.clef_key_model import split_continued
+
+        read = {"clef": "clef_C1", "key": "keySignature_3", "continued": "yes"}
+        expected = (None, {"clef": "clef_C1", "key": "keySignature_3"})
+        self.assertEqual(split_continued(read), expected)
+        self.assertEqual(split_continued({"clef": "clef_F4"}), ({"clef": "clef_F4"}, None))
+        self.assertEqual(split_continued(None), (None, None))
+
+    def test_notes_keep_their_place_on_the_staff(self) -> None:
+        from homr.clef_key_model import reclef_line
+
+        # BGA Nr. 5 S: a soprano line without clef read as G2; its bottom line is C4 in C1
+        line = _line(("clef_G2", ".", "."), ("keySignature_0", ".", "."), ("note_4", "E4", "_"),
+                     ("note_4", "B4", "_"))
+        reclef_line(line, {"clef": "clef_C1", "key": "keySignature_0"})
+        self.assertEqual([s.rhythm for s in line[:2]], ["clef_C1", "keySignature_0"])
+        self.assertEqual([s.pitch for s in line[2:]], ["C4", "G4"])
+        self.assertEqual(line[0].check["continued"], "G2 0 -> C1 0")
+
+    def test_notes_following_the_key_follow_the_continued_key(self) -> None:
+        from homr.clef_key_model import reclef_line
+
+        line = _line(("clef_G2", ".", "."), ("keySignature_0", ".", "."), ("note_4", "B4", "_"),
+                     ("note_4", "C5", "#"), ("note_4", "D5", "_"))
+        reclef_line(line, {"clef": "clef_C1", "key": "keySignature_3"})
+        self.assertEqual(line[1].rhythm, "keySignature_3")
+        # G# by the key, A# by its own sharp, B by the key
+        moved = [(s.pitch, s.lift) for s in line[2:]]
+        self.assertEqual(moved, [("G4", "#"), ("A4", "#"), ("B4", "_")])
+
+    def test_a_clef_within_the_line_ends_the_move(self) -> None:
+        from homr.clef_key_model import reclef_line
+
+        line = _line(("clef_G2", ".", "."), ("note_4", "E4", "_"), ("clef_F4", ".", "."),
+                     ("note_4", "G2", "_"))
+        reclef_line(line, {"clef": "clef_F4"})
+        self.assertEqual([s.pitch for s in line], [".", "G2", ".", "G2"])
+        self.assertEqual(line[0].rhythm, "clef_F4")
+
+    def test_a_line_written_without_clef_is_left_alone(self) -> None:
+        from homr.clef_key_model import reclef_line
+
+        line = _line(("keySignature_1", ".", "."), ("note_4", "E4", "_"))
+        reclef_line(line, {"clef": "clef_F4", "key": "keySignature_1"})
+        unchanged = [(s.rhythm, s.pitch) for s in line]
+        self.assertEqual(unchanged, [("keySignature_1", "."), ("note_4", "E4")])
+
+    def test_the_continued_key_is_added_where_none_was_written(self) -> None:
+        from homr.clef_key_model import reclef_line
+
+        line = _line(("clef_G2", ".", "."), ("note_4", "F4", "_"))
+        reclef_line(line, {"clef": "clef_G2", "key": "keySignature_2"})
+        self.assertEqual([s.rhythm for s in line], ["clef_G2", "keySignature_2", "note_4"])
+        self.assertEqual(line[2].lift, "#")
