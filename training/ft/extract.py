@@ -12,12 +12,16 @@ usage: extract.py OUT PAGE... [--list FILE] [--shard K/N]
 import argparse
 import json
 import os
+import shlex
 import sys
 import traceback
 
 import cv2
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# HOMR_TREE: the homr checkout (code + ONNX weights) that read the pages, so the extracted tokens are
+# that reading; default: this checkout. HOMR_ARGS: more homr options for that reading, e.g.
+# "--transformer ha0" (the weights of the farm engine homr-n9a)
+ROOT = os.environ.get("HOMR_TREE") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
 
 import onnxruntime as _ort  # noqa: E402
@@ -143,7 +147,7 @@ def main():
 
 
 def build_config(any_image):
-    """homr.main's ProcessingConfig and XmlGeneratorArguments for `homr --gpu no` defaults."""
+    """homr.main's ProcessingConfig and XmlGeneratorArguments for `homr --gpu no --no-title $HOMR_ARGS`."""
     captured = {}
     orig = hm.run_homr
 
@@ -152,7 +156,8 @@ def build_config(any_image):
 
     hm.run_homr = fake
     try:
-        sys.argv = ["homr", "--gpu", "no", "--no-title", any_image]
+        sys.argv = ["homr", "--gpu", "no", "--no-title", *shlex.split(os.environ.get("HOMR_ARGS", "")),
+                    any_image]
         try:
             hm.main()
         except SystemExit:
