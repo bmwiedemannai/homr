@@ -8,6 +8,7 @@ from homr import constants, find_peaks
 from homr.bounding_boxes import (
     DebugDrawable,
     RotatedBoundingBox,
+    _touch_key,
     create_rotated_bounding_box,
 )
 from homr.debug import Debug
@@ -511,6 +512,9 @@ def find_staff_anchors(
     (and never above or beyond them like notes can be).
     """
     result: list[StaffAnchor] = []
+    # centers and major axes of the lines, for a quick look which lines a symbol can touch
+    # at all (line.is_intersecting makes the same test exactly, plus the real one)
+    keys = np.array([_touch_key(line) for line in staff_lines], dtype=np.float64).reshape(-1, 3)
 
     for center_symbol in anchor_symbols:
         # As the symbol disconnects the staff lines it's the hardest to detect them at the center.
@@ -535,8 +539,12 @@ def find_staff_anchors(
         for symbol in adjacent:
             estimated_unit_size = round(symbol.size[1] / (constants.number_of_lines_on_a_staff - 1))
             thickened_bar_line = symbol.make_box_taller(estimated_unit_size)
+            sx, sy, smajor = _touch_key(thickened_bar_line)
+            near = np.hypot(keys[:, 0] - sx, keys[:, 1] - sy) <= keys[:, 2] + smajor + 1.0
             overlapping_staff_lines = [
-                line for line in staff_lines if line.is_intersecting(thickened_bar_line)
+                staff_lines[k]
+                for k in np.flatnonzero(near)
+                if staff_lines[k].is_intersecting(thickened_bar_line)
             ]
             connected_lines = connect_staff_lines(overlapping_staff_lines, estimated_unit_size)
             if len(connected_lines) > constants.number_of_lines_on_a_staff:

@@ -115,6 +115,21 @@ class BoundingBox(AnyPolygon):
         )
 
 
+def _touch_key(shape: "AnyPolygon") -> tuple[float, float, float]:
+    """(center x, center y, major axis) of a box, computed once per box."""
+    key = shape.__dict__.get("_touch_key")
+    if key is None:
+        if isinstance(shape, BoundingBox):
+            center, axes, _ = shape.rotated_box
+        elif isinstance(shape, AngledBoundingBox):
+            center, axes, _ = shape.box
+        else:
+            raise ValueError(f"Unknown type {type(shape)}")
+        key = (center[0], center[1], max(axes))
+        shape.__dict__["_touch_key"] = key
+    return key
+
+
 class AngledBoundingBox(AnyPolygon):
     def __init__(
         self, box: cvt.RotatedRect, contours: cvt.MatLike, polygon: Any, debug_id: int = 0
@@ -163,26 +178,12 @@ class AngledBoundingBox(AnyPolygon):
         the two shapes do not touch.
         If this returns True, the two shapes might touch and further checks are necessary.
         """
-
-        # Get the centers and major axes of the rectangles
-        center1, axes1, _ = self.box
-        center2: Sequence[float]
-        axes2: Sequence[float]
-        if isinstance(other, BoundingBox):
-            center2, axes2, _ = (
-                other.rotated_box
-            )  # (variable) rotated_box: tuple[tuple[float, float], tuple[int, int], Literal[0]]
-        elif isinstance(other, AngledBoundingBox):
-            center2, axes2, _ = (
-                other.box
-            )  # (variable) box: tuple[tuple[float, float], tuple[int, int], float]
-        else:
-            raise ValueError(f"Unknown type {type(other)}")
-        major_axis1 = max(axes1)
-        major_axis2 = max(axes2)
+        # centers and major axes, cached per shape (the boxes are never changed)
+        x1, y1, major_axis1 = _touch_key(self)
+        x2, y2, major_axis2 = _touch_key(other)
 
         # Calculate the distance between the centers
-        distance = ((center1[0] - center2[0]) ** 2 + (center1[1] - center2[1]) ** 2) ** 0.5
+        distance = ((x1 - x2) ** 2 + (y1 - y2) ** 2) ** 0.5
 
         # If the distance is greater than the sum of the major axes, the rectangles do not overlap
         if distance > major_axis1 + major_axis2:
@@ -541,10 +542,32 @@ def _merge_groups_optimized(groups: list[list[AngledBoundingBox]]) -> list[list[
     uf = UnionFind(n)
 
     # Try to find overlaps and union groups that overlap
-    for i in range(n):
-        for j in range(i + 1, n):
-            if _do_groups_overlap(groups[i], groups[j]):
-                uf.union(i, j)
+    if all(len(group) == 1 for group in groups):
+        # One box per group (merge_overlaying_bounding_boxes): only pairs whose centers
+        # are closer in x than their major axes together (plus a margin) can overlap, so
+        # the others are skipped. The pairs that are joined, and so the result, are the
+        # same as when every pair is tried.
+        keys = [_touch_key(group[0]) for group in groups]
+        largest = max((key[2] for key in keys), default=0.0)
+        order = sorted(range(n), key=lambda k: keys[k][0])
+        for a in range(n):
+            i = order[a]
+            xi, _, mi = keys[i]
+            for b in range(a + 1, n):
+                j = order[b]
+                xj, _, mj = keys[j]
+                if xj - xi > mi + largest + 1.0:
+                    break
+                if xj - xi > mi + mj + 1.0:
+                    continue
+                lo, hi = (i, j) if i < j else (j, i)
+                if _do_groups_overlap(groups[lo], groups[hi]):
+                    uf.union(lo, hi)
+    else:
+        for i in range(n):
+            for j in range(i + 1, n):
+                if _do_groups_overlap(groups[i], groups[j]):
+                    uf.union(i, j)
 
     # Create merged groups based on the union-find results
     merged_groups: dict[int, list[AngledBoundingBox]] = {}

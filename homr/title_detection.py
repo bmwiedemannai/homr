@@ -1,16 +1,21 @@
 # flake8: noqa: S101
 
 from concurrent.futures import Future, ThreadPoolExecutor
+from typing import TYPE_CHECKING
 
 import numpy as np
-from rapidocr import RapidOCR
 
 from homr.debug import Debug
 from homr.model import Staff
 from homr.simple_logging import eprint
 
 # Globals
-_reader: RapidOCR | None = None
+if TYPE_CHECKING:
+    from rapidocr import RapidOCR
+
+# rapidocr (and what it loads) is imported only when a title is read: importing it
+# costs about a second of CPU per process, which --no-title runs do not need
+_reader: "RapidOCR | None" = None
 _executor = ThreadPoolExecutor(max_workers=1)
 
 
@@ -112,6 +117,8 @@ def download_ocr_weights() -> None:
     """
     global _reader  # noqa: PLW0603
     assert _reader is None
+    from rapidocr import RapidOCR  # noqa: PLC0415
+
     _reader = RapidOCR()
 
 
