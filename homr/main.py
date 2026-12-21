@@ -52,7 +52,8 @@ from homr import layout
 from homr.staff_position_save_load import load_staff_positions, save_staff_positions
 from homr.system_repair import lost_lower_staffs, repair_systems, split_braced_staffs
 from homr.title_detection import detect_title, download_ocr_weights
-from homr.transformer.configs import Config, default_config
+from homr.transformer import weights
+from homr.transformer.configs import Config, FilePaths, default_config
 from homr.type_definitions import NDArray
 
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
@@ -209,6 +210,8 @@ class ProcessingConfig:
     # --legacy-staffs: find and group the staffs as before N2 (duplicates by their boxes, no
     # joined pieces, no empty reading of a squeezed staff), to reproduce older readings
     legacy_staffs: bool = False
+    # --transformer: the weights of the transformer, see homr/transformer/weights.py
+    transformer: str = weights.DEFAULT
 
 
 def process_image(
@@ -271,6 +274,12 @@ def process_image(
         transformer_config.alternative_margin = config.alternative_margin  # type: ignore[attr-defined]
         transformer_config.candidates = []  # type: ignore[attr-defined]
         transformer_config.legacy_staffs = config.legacy_staffs  # type: ignore[attr-defined]
+        weights.use(
+            transformer_config.filepaths,
+            config.transformer,
+            config.transformer_use_gpu,
+            config.coreml_encoder,
+        )
 
         if not config.read_staff_positions:
             title = title_future.result(60)
@@ -462,7 +471,12 @@ def get_all_image_files_in_folder(folder: str) -> list[str]:
     return sorted(without_teasers)
 
 
-def download_weights(segnet_use_gpu: bool, transformer_use_gpu: bool, coreml_encoder: bool) -> None:
+def download_weights(
+    segnet_use_gpu: bool,
+    transformer_use_gpu: bool,
+    coreml_encoder: bool,
+    transformer: str = weights.DEFAULT,
+) -> None:
     base_url = "https://github.com/liebharc/homr/releases/download/onnx_checkpoints/"
     models = [segnet_path_onnx_fp16 if segnet_use_gpu else segnet_path_onnx]
     if transformer_use_gpu:
@@ -478,6 +492,9 @@ def download_weights(segnet_use_gpu: bool, transformer_use_gpu: bool, coreml_enc
         else:
             models.append(default_config.filepaths.encoder_path)
         models.append(default_config.filepaths.decoder_path)
+    if transformer != weights.DEFAULT:
+        # fine-tuned weights are not downloadable, weights.use checks them
+        models = models[:1]
     missing_models = [model for model in models if not os.path.exists(model)]
 
     if len(missing_models) == 0:
@@ -676,6 +693,15 @@ def main() -> None:
         + "to the staff in its row, and no empty reading of a staff squeezed to nothing (the "
         + "page fails there instead). Only to reproduce older readings.",
     )
+    parser.add_argument(
+        "--transformer",
+        default=weights.DEFAULT,
+        choices=weights.names(),
+        help="The weights of the transformer: default (the shipped ones) or one of the "
+        + "fine-tuned ones listed in homr/transformer/weights.py. These are not in git: their "
+        + "ONNX files go into homr/transformer/finetuned/NAME/ under the names of the shipped "
+        + "files, and they are checked against their sha256 before they are used.",
+    )
 
     args = parser.parse_args()
 
@@ -693,7 +719,9 @@ def main() -> None:
     # transformer isn't already on CUDA/ROCm.
     coreml_encoder = args.coreml_encoder and not transformer_use_gpu and coreml_available()
 
-    download_weights(segnet_use_gpu, transformer_use_gpu, coreml_encoder)
+    download_weights(segnet_use_gpu, transformer_use_gpu, coreml_encoder, args.transformer)
+    # missing or other fine-tuned weights stop homr here, before the first page
+    weights.use(FilePaths(), args.transformer, transformer_use_gpu, coreml_encoder)
 
     if not args.no_title:
         download_ocr_weights()
@@ -721,6 +749,7 @@ def main() -> None:
         args.split_braces_from,
         args.clef_key_model,
         args.legacy_staffs,
+        args.transformer,
     )
 
     xml_generator_args = XmlGeneratorArguments(
