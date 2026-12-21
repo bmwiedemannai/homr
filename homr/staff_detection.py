@@ -984,9 +984,11 @@ def detect_staff(
     clefs_keys: list[RotatedBoundingBox],
     likely_bar_or_rests_lines: list[RotatedBoundingBox],
     symbols: NDArray | None = None,
+    duplicates_by_lines: bool = True,
 ) -> list[Staff]:
     """
     Detect staffs on the image. Staffs can be warped, have gaps and can be interrupted by symbols.
+    duplicates_by_lines: see remove_duplicate_staffs (False: by their boxes, as before N2).
     """
     clef_anchors = find_staff_anchors(staff_fragments, clefs_keys, are_clefs=True)
     eprint("Found " + str(len(clef_anchors)) + " clefs")
@@ -1008,7 +1010,9 @@ def detect_staff(
         staff_anchors, staff_fragments
     )
     eprint("Found " + str(len(raw_staffs_with_possible_duplicates)) + " staffs")
-    raw_staffs = remove_duplicate_staffs(raw_staffs_with_possible_duplicates, by_lines=True)
+    raw_staffs = remove_duplicate_staffs(
+        raw_staffs_with_possible_duplicates, by_lines=duplicates_by_lines
+    )
     if len(raw_staffs_with_possible_duplicates) != len(raw_staffs):
         eprint(
             "Removed "

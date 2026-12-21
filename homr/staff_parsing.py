@@ -233,13 +233,15 @@ def parse_staff_image(
     page_to_input_image: PointMapping = identity,
     prefix: dict[str, str] | None = None,
 ) -> list[EncodedSymbol]:
-    region = _calculate_region(staff, regions)
-    empty = region[3] <= region[1] or region[2] <= region[0]
-    if empty or min(get_tr_omr_canvas_size((region[3] - region[1], region[2] - region[0]))) < 1:
-        # squeezed to nothing between its neighbors (a staff found twice, or lines of
-        # text taken for a staff): there is no image to read, the staff stays empty
-        eprint("No image for staff", index, "region", [int(v) for v in region])
-        return []
+    if not getattr(config, "legacy_staffs", False):
+        region = _calculate_region(staff, regions)
+        empty = region[3] <= region[1] or region[2] <= region[0]
+        size = (region[3] - region[1], region[2] - region[0])
+        if empty or min(get_tr_omr_canvas_size(size)) < 1:
+            # squeezed to nothing between its neighbors (a staff found twice, or lines of
+            # text taken for a staff): there is no image to read, the staff stays empty
+            eprint("No image for staff", index, "region", [int(v) for v in region])
+            return []
     staff_image, transformed_staff, staff_to_page = prepare_staff_image(
         debug, index, staff, image, regions=regions
     )

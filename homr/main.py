@@ -206,6 +206,9 @@ class ProcessingConfig:
     split_braces_from: int = 0
     # --clef-key-model: read every line's clef and key again, see homr/clef_key_model.py
     clef_key_model: str | None = None
+    # --legacy-staffs: find and group the staffs as before N2 (duplicates by their boxes, no
+    # joined pieces, no empty reading of a squeezed staff), to reproduce older readings
+    legacy_staffs: bool = False
 
 
 def process_image(
@@ -227,7 +230,11 @@ def process_image(
             debug = Debug(image, image_path, config.enable_debug)
             staff_position_files = replace_extension(image_path, ".txt")
             multi_staffs = load_staff_positions(
-                debug, image, staff_position_files, config.selected_staff
+                debug,
+                image,
+                staff_position_files,
+                config.selected_staff,
+                duplicates_by_lines=not config.legacy_staffs,
             )
             title = ""
             # parse_staffs() expects a grayscale image (cv2.findContours requires it),
@@ -240,7 +247,7 @@ def process_image(
                 image_path, config
             )
         debug_cleanup = debug
-        multi_staffs = repair_systems(debug, multi_staffs)
+        multi_staffs = repair_systems(debug, multi_staffs, join_pieces=not config.legacy_staffs)
         sections = [multi_staffs]
         if config.write_layout:
             multi_staffs = layout.regroup_by_system_line(image, multi_staffs)
@@ -263,6 +270,7 @@ def process_image(
         transformer_config.alternatives = config.alternatives  # type: ignore[attr-defined]
         transformer_config.alternative_margin = config.alternative_margin  # type: ignore[attr-defined]
         transformer_config.candidates = []  # type: ignore[attr-defined]
+        transformer_config.legacy_staffs = config.legacy_staffs  # type: ignore[attr-defined]
 
         if not config.read_staff_positions:
             title = title_future.result(60)
@@ -403,6 +411,7 @@ def detect_staffs_in_image(
         symbols.clefs_keys,
         bar_line_boxes,
         predictions.symbols,
+        duplicates_by_lines=not config.legacy_staffs,
     )
     if len(staffs) == 0:
         raise Exception("No staffs found")
@@ -659,6 +668,14 @@ def main() -> None:
         + "or more lost its lower staff, read the braced staffs one by one (orchestral and "
         + "choral scores, where a brace joins two violins or two horns); 0 (default) never",
     )
+    parser.add_argument(
+        "--legacy-staffs",
+        action="store_true",
+        help="Finds and groups the staffs as homr did before the fixes for dense pages: "
+        + "duplicate staffs by their boxes instead of their lines, no piece of a staff joined "
+        + "to the staff in its row, and no empty reading of a staff squeezed to nothing (the "
+        + "page fails there instead). Only to reproduce older readings.",
+    )
 
     args = parser.parse_args()
 
@@ -703,6 +720,7 @@ def main() -> None:
         args.alternative_margin,
         args.split_braces_from,
         args.clef_key_model,
+        args.legacy_staffs,
     )
 
     xml_generator_args = XmlGeneratorArguments(

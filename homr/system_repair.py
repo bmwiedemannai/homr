@@ -497,9 +497,14 @@ def lost_lower_staffs(section: list[MultiStaff], voices: list[list], min_staffs:
     )
 
 
-def repair_systems(debug: Debug, staffs: list[MultiStaff]) -> list[MultiStaff]:
-    """Repairs the grouping of staffs into systems, see _ensure_same_number_of_staffs."""
-    staffs = _ensure_same_number_of_staffs(join_pieces_of_staffs(staffs))
+def repair_systems(
+    debug: Debug, staffs: list[MultiStaff], join_pieces: bool = True
+) -> list[MultiStaff]:
+    """Repairs the grouping of staffs into systems, see _ensure_same_number_of_staffs.
+    join_pieces: first join pieces of a staff, see join_pieces_of_staffs (False: as before N2)."""
+    if join_pieces:
+        staffs = join_pieces_of_staffs(staffs)
+    staffs = _ensure_same_number_of_staffs(staffs)
     eprint("Systems after the repair of the layout:", [len(staff.staffs) for staff in staffs])
     debug.write_bounding_boxes_alternating_colors("systems", staffs)
     return staffs

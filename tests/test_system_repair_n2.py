@@ -1,7 +1,15 @@
 import unittest
 
+import numpy as np
+
+from homr.debug import Debug
 from homr.model import MultiStaff, Staff, StaffPoint
-from homr.system_repair import join_pieces_of_staffs, lost_lower_staffs, split_braced_staffs
+from homr.system_repair import (
+    join_pieces_of_staffs,
+    lost_lower_staffs,
+    repair_systems,
+    split_braced_staffs,
+)
 from homr.transformer.vocabulary import EncodedSymbol
 
 
@@ -59,6 +67,18 @@ class TestJoinPiecesOfStaffs(unittest.TestCase):
     def test_staff_of_another_row_is_kept(self) -> None:
         rows = [system([0]), MultiStaff([staff(100, 1100, 1300)], [])]
         self.assertEqual([len(r.staffs) for r in join_pieces_of_staffs(rows)], [1, 1])
+
+    def test_repair_systems_joins_unless_legacy(self) -> None:
+        def rows() -> list[MultiStaff]:
+            result = [system([0, 100]), MultiStaff([staff(100, 1100, 1300)], [])]
+            result[0].staffs[1] = staff(100, 0, 1000)
+            return result
+
+        debug = Debug(np.zeros((10, 10, 3), dtype=np.uint8), "page.png", False)
+        joined = repair_systems(debug, rows())
+        self.assertEqual((joined[0].staffs[1].min_x, joined[0].staffs[1].max_x), (0, 1300))
+        legacy = repair_systems(debug, rows(), join_pieces=False)
+        self.assertEqual(max(s.max_x for r in legacy for s in r.staffs if s.min_x == 0), 1000)
 
 
 if __name__ == "__main__":

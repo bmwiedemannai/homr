@@ -43,7 +43,11 @@ def save_staff_positions(
 
 
 def load_staff_positions(
-    debug: Debug, image: NDArray, file_path: str, selected_staff: int = -1
+    debug: Debug,
+    image: NDArray,
+    file_path: str,
+    selected_staff: int = -1,
+    duplicates_by_lines: bool = True,
 ) -> list[MultiStaff]:
     staffs = []
     img_height, img_width, _ = image.shape
@@ -80,7 +84,7 @@ def load_staff_positions(
                     staffs.append(MultiStaff([staff], []))
                 continue
 
-            staff = detect_staff_simple(debug, staff_img, crop_area)
+            staff = detect_staff_simple(debug, staff_img, crop_area, duplicates_by_lines)
             if staff is None:
                 staff = dummy_staff_from_rect(bounding_box, image.shape)
             min_staff_width = 10
@@ -94,7 +98,9 @@ def load_staff_positions(
     return staffs
 
 
-def detect_staff_simple(debug: Debug, img: NDArray, crop_area: BoundingBox) -> Staff | None:
+def detect_staff_simple(
+    debug: Debug, img: NDArray, crop_area: BoundingBox, duplicates_by_lines: bool = True
+) -> Staff | None:
     img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     binary = cv2.adaptiveThreshold(
         img, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 21, 5
@@ -124,7 +130,9 @@ def detect_staff_simple(debug: Debug, img: NDArray, crop_area: BoundingBox) -> S
     min_x = max(crop_box[0] + 100, 0)
     max_x = crop_box[3] - 100
 
-    staffs = detect_staff(debug, horizontal_lines, staff_lines, [], bar_lines)
+    staffs = detect_staff(
+        debug, horizontal_lines, staff_lines, [], bar_lines, duplicates_by_lines=duplicates_by_lines
+    )
     if len(staffs) > 0:
         return staffs[0].extend_to_x_range(min_x, max_x)
     return None
