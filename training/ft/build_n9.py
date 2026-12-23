@@ -11,7 +11,10 @@ unit's, and at least half of the unit's 'match' bars must reproduce the truth fr
 extracted tokens (otherwise the two homr runs differ and the staff is left out).
 
 Labels per bar (aux as in build_jobs: 1 full loss, 0 no articulation/slur loss, 2 no loss):
-  match              homr's own tokens, aux 1
+  match              homr's own tokens, aux 1, where the extracted tokens reproduce the truth
+                     (tied heads joined, as the registration compares); where the extraction
+                     read the bar differently: no loss if only a tie differs or with
+                     --differs-no-loss, else as omr_error (--trust-match: round-A behaviour)
   variant (Opus)     homr's tokens, aux 2: three checkers saying "the print shows homr's
                      reading" were wrong where neither candidate was right (pilot, Nr. 1 B 51),
                      and homr's own output teaches homr nothing
@@ -34,7 +37,7 @@ import sys
 from collections import Counter, defaultdict
 from fractions import Fraction
 
-from training.ft.build_set import bar_events, correct_bar, split_bars
+from training.ft.build_set import bar_events, correct_bar, kern_dur, parse_line, split_bars
 
 PARTITUR = "/home/tester/git/music/partitur-n9/BWV248/gemeinfrei"
 sys.path.insert(0, os.path.join(PARTITUR, "scripts"))
@@ -91,6 +94,43 @@ def events_key(ev):
             out.append((t, p, d))
         t += d
     return tuple(out)
+
+
+def slur_flags(bars):
+    """Per bar, one flag per event of bar_events: the note starts a slur or stands inside one
+    (homr writes a tie as a slur; a slur open at a barline carries into the next bar)."""
+    out, open_ = [], False
+    for bl in bars:
+        fl = []
+        for ln in bl:
+            syms = parse_line(ln)
+            if len(syms) != 1:
+                continue
+            r = syms[0]["rhythm"]
+            if r.startswith(("clef", "dynamic")) or kern_dur(r) in (None, -1):
+                continue
+            sl = syms[0]["slur"]
+            if "slurStop" in sl:
+                open_ = False
+            if "slurStart" in sl:
+                open_ = True
+            fl.append(open_ and not r.startswith("rest"))
+        out.append(fl)
+    return out
+
+
+def reproduces(e, flags, t, tt):
+    """Does the extracted bar hold the truth's notes? Compared as the registration compares:
+    heads of one pitch joined by a tie (to homr a slur) count as one note."""
+    if e is None:
+        return False
+    got = tuple((o, m + t, d) for o, m, d in events_key(e))
+    if got == tt:
+        return True
+    notes = [f for (p, _d), f in zip(e, flags) if p is not None] if len(flags) == len(e) else None
+    if notes is None or len(notes) != len(got):
+        return False
+    return PR.merge_ties([(o, m, d, f) for (o, m, d), f in zip(got, notes)]) == tt
 
 
 def build_synth(a):
@@ -181,6 +221,11 @@ def main():
     ap.add_argument("--text-prints", default="nba,nba2", help="prints whose text IS the truth (the "
                     "NBA): a 'differ' bar there is homr's error, corrected when homr has no more "
                     "simultaneous notes than the truth (else a voice the registration did not map)")
+    ap.add_argument("--trust-match", action="store_true", help="round-A behaviour: a 'match' bar keeps the "
+                    "extracted tokens with full loss even where they do not reproduce the truth")
+    ap.add_argument("--differs-no-loss", action="store_true", help="a 'match' bar the extraction read differently gets "
+                    "no loss instead of a correction (prints whose truth is another print's text)")
+    ap.add_argument("--dump-differs", default="", help="append the bars the per-bar check turns into errors (jsonl)")
     ap.add_argument("--synth", default="", help="synth_m21 output dir (labels-*.jsonl); staffs read "
                     "by extract.py into EX/synth/<page>")
     a = ap.parse_args()
@@ -258,7 +303,7 @@ def main():
                 wkey = written_key(mvt, t, prefix)
                 lines, aux = list(prefix), [1] * len(prefix)
                 nloss, kinds = 0, Counter()
-                for e, r, bl, end in zip(evs, rows, bars, ends):
+                for e, r, bl, end, fl in zip(evs, rows, bars, ends, slur_flags(bars)):
                     st_ = r["status"]
                     if st_ == "differ":    # an Opus verdict only decides a bar still in doubt
                         st_ = verdict.get((key, r["page"], r["unit"], r["read_bar"]), st_)
@@ -270,6 +315,26 @@ def main():
                         poly = lambda ev: max(Counter(o for o, _m, _d in ev).values(), default=0)
                         if poly(events_key(e)) <= poly(tb[r["truth_bar"]]):
                             st_ = "omr_error"
+                    if st_ == "match" and "truth_bar" in r and not a.trust_match and e is not None \
+                            and not reproduces(e, fl, t, tuple(sorted(tb[r["truth_bar"]]))):
+                        # the registered reading had this bar right, the extracted one has not
+                        # (two homr runs): its tokens are not the truth, so treat it as an error
+                        got_ = tuple((o, m + t, d) for o, m, d in events_key(e))
+                        if PR.merge_all(got_) == PR.merge_all(tb[r["truth_bar"]]):
+                            st_ = "tie_only"       # same notes but for a tie the extraction did not read: no loss
+                            kinds["match_reread_tie"] += 1
+                        elif a.differs_no_loss:
+                            st_ = "differ"         # the truth is another print's text: do not write it into this one
+                            kinds["match_reread_noloss"] += 1
+                        else:
+                            st_ = "omr_error"
+                        kinds["match_reread_differs"] += 1
+                        if a.dump_differs:
+                            with open(a.dump_differs, "a") as df:
+                                df.write(json.dumps({"print": key, "page": page, "staff": st["index"], "mvt": mvt, "part": part,
+                                                     "truth_bar": r["truth_bar"], "read": [[str(o), m + t, str(d)] for o, m, d in events_key(e)],
+                                                     "truth": [[str(o), m, str(d)] for o, m, d in sorted(tb[r["truth_bar"]])],
+                                                     "tokens": bl}) + "\n")
                     if st_ == "match":
                         lines += bl
                         aux += [1] * len(bl)
