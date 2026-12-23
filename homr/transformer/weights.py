@@ -35,6 +35,25 @@ TRANSFORMERS: dict[str, dict[str, str]] = {
         "encoder_path_fp16": "888a14097e08de023aeb775542bfdeb33339d72d6e6a1aa0e74dd7ddb1d5bcb2",
         "decoder_path_fp16": "8894371fe5cf95c8a1d47467f1628230bd83e2d8582728e76087b70bce77d09a",
     },
+    # N10 round B, seed 0: from ha0 (L2-SP anchor ha0) on 4,993 staffs: 1,728 of 18 BWV 248 prints, 1,721
+    # of other real prints (Haydn Schöpfung: Peters and Breitkopf scores, first-edition parts, No. 1;
+    # Requiem AMA, Gloria), 1,544 LilyPond staffs; 1,232 of them as phone-photo variants of the whole
+    # page (training/ft/photo_filter.py, mix_b.py e2165d7). PyTorch state hb0.pth, sha256
+    # 39ba88b6562952b01f22c3daaa7e05afa7881e4c986a4623cd033744c6eca8b9
+    "hb0": {
+        "encoder_path": "bb0281d3b3ff575452993433a7a9e894dcb818e0980b704c1b0ac04ef88a65d7",
+        "decoder_path": "25dd14fa7164a8e0bf258db299c27627e12cc31450348813e23be7592a25be37",
+        "encoder_path_fp16": "b85a2e6fb7fb4993359af7ebafc2a11d950f8659037ee62225e48dfdcbca331a",
+        "decoder_path_fp16": "bf1c32dd5f6bca87c2f53d548f2cb9155029ffb9a20ace8d1c14ce45a11836d7",
+    },
+    # N10 round B, seed 1 (as hb0). PyTorch state hb1.pth, sha256
+    # 2bc86b49cce666187bc0bcdfb76edd5f4e33cf493486c40f5b17a40398764690
+    "hb1": {
+        "encoder_path": "0293cd853e99d310e676fba8bddc55adf7d6b0b7be88f834714d98347e20d4d2",
+        "decoder_path": "0b6577062460a6b6c00ef5d3a2489d8e55448c302d834c30797bd5015f487f94",
+        "encoder_path_fp16": "1d292ac21722fcc0b24787a71fb46c4c274761297a334b5dadcd4bf15a8d561c",
+        "decoder_path_fp16": "42d9176a8040979dc5b3495ffe0940de764a507daa6a6be6cec13c6e9a97d6e6",
+    },
 }
 
 
