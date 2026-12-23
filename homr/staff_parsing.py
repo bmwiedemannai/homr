@@ -463,12 +463,14 @@ def parse_staffs(
     are the line's forced prefix, see homr/clef_key_model.py.
     """
     parts = [tuple(range(len(row.staffs))) for row in staffs]
+    systems = list(range(len(staffs)))  # the printed system each row of staffs is from
     lines_belong_together = True
     if len({len(staff.staffs) for staff in staffs}) > 1:
         # The voices are read across systems, a system with fewer staffs hides some
         assigned = _assign_parts(staffs)
         if assigned is None:
             eprint("The layout changes on the page, reading every staff on its own")
+            systems = [k for k, row in enumerate(staffs) for _ in row.break_apart()]
             staffs = [single for staff in staffs for single in staff.break_apart()]
             parts = [(0,)] * len(staffs)
             lines_belong_together = False
@@ -484,7 +486,8 @@ def parse_staffs(
     clefs: dict[tuple[int, int], list[octave_clefs.ClefFinding]] = {}
     # staffs of the page which are not read here still limit how far a staff image reaches
     regions = StaffRegions(all_staffs if all_staffs is not None else staffs)
-    # the model reads every line's start first: the lines of a voice check each other
+    # the model reads every line's start first: the lines of a voice check each other, and
+    # the staffs of a system each other's key
     model_prefix: dict[tuple[int, int], dict[str, str] | None] = {}
     model_readings: dict[tuple[int, int], list[clef_key_model.LineReading]] = {}
     if clef_key is not None:
@@ -495,9 +498,19 @@ def parse_staffs(
                 model_readings[(k, voice)] = clef_key_model.read_line(
                     clef_key[0], clef_key[1], staff, page_to_input_image
                 )
+        key_blocked: dict[tuple[int, int], bool] = {}
+        for system in sorted(set(systems)):
+            in_system = [line for line in sorted(model_readings) if systems[line[0]] == system]
+            against = clef_key_model.keys_against_system([model_readings[x] for x in in_system])
+            key_blocked.update(zip(in_system, against, strict=True))
+        for voice in range(number_of_voices):
+            keys = [k for k, row in enumerate(staffs) if voice in parts[k]]
             groups = [keys] if lines_belong_together else [[k] for k in keys]
             for group in groups:
-                found = clef_key_model.voice_prefixes([model_readings[(k, voice)] for k in group])
+                found = clef_key_model.voice_prefixes(
+                    [model_readings[(k, voice)] for k in group],
+                    [key_blocked[(k, voice)] for k in group],
+                )
                 for k, prefix in zip(group, found, strict=True):
                     model_prefix[(k, voice)] = prefix
     for voice in range(number_of_voices):

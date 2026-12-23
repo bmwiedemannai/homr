@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -10,14 +11,26 @@ from homr.clef_key_model import (
     LineReading,
     _staff_start,
     annotate,
+    keys_against_system,
     merge_prefix,
     prefix_of_reading,
+    voice_prefixes,
 )
+from homr.debug import Debug
+from homr.model import MultiStaff, Staff, StaffPoint
+from homr.staff_parsing import parse_staffs
+from homr.transformer.configs import Config
 from homr.transformer.vocabulary import EncodedSymbol
 
 
 def _reading(clef: str = "G2", key: int = 0, clef_p: float = 0.999, key_p: float = 0.999) -> LineReading:
     return LineReading(clef, clef_p, 0, 0.99, key, key_p)
+
+
+def _staff(number: int, grand: bool = False) -> Staff:
+    staff = Staff([StaffPoint(0.0, [10 * i + 100 * number for i in range(5)], 0)])
+    staff.is_grandstaff = grand
+    return staff
 
 
 class TestClefKeyModel(unittest.TestCase):
@@ -77,30 +90,108 @@ class TestClefKeyModel(unittest.TestCase):
         self.assertEqual((2 * HALF_HEIGHT * PX_SP, WIDTH * PX_SP), (96, 176))
 
 
+class TestSystemGuard(unittest.TestCase):
+    """The key of a staff against the other staffs of its printed system."""
+
+    def test_a_key_against_the_other_staffs_is_not_forced(self) -> None:
+        # NBA, BWV 248 Nr. 28: alto (unsure), tenor and bass as a grand staff, continuo
+        system = [
+            [_reading("G2", 1, key_p=0.545)],
+            [_reading("G2", 2), _reading("F4", 2)],
+            [_reading("F4", 0)],
+        ]
+        self.assertEqual(keys_against_system(system), [False, False, True])
+
+    def test_two_staffs_with_two_keys_are_both_left_to_the_transformer(self) -> None:
+        self.assertEqual(
+            keys_against_system([[_reading("G2", 1)], [_reading("F4", 2)]]), [True, True]
+        )
+
+    def test_a_staff_alone_in_its_system_is_not_guarded(self) -> None:
+        self.assertEqual(keys_against_system([[_reading("G2", 1)]]), [False])
+
+    def test_unsure_and_clefless_staffs_do_not_count(self) -> None:
+        system = [
+            [_reading("G2", 2)],
+            [_reading("F4", 0, key_p=0.9)],
+            [_reading("F4", 0, clef_p=0.9)],
+            [_reading("none", 0)],
+            [_reading("perc", 0)],
+            [],
+        ]
+        self.assertFalse(keys_against_system(system)[0])
+
+    def test_a_blocked_key_is_neither_forced_nor_continued(self) -> None:
+        lines = [[_reading("F4", 0)], [_reading("none", 0, clef_p=1.0)]]
+        self.assertEqual(
+            voice_prefixes(lines, [True, False]),
+            [{"clef": "clef_F4"}, {"clef": "clef_F4", "continued": "yes"}],
+        )
+
+    def test_a_blocked_key_has_no_say_on_the_voices_other_lines(self) -> None:
+        lines = [[_reading("F4", 0)], [_reading("F4", 0)], [_reading("F4", 2)]]
+        self.assertEqual(
+            voice_prefixes(lines, [True, True, False])[2],
+            {"clef": "clef_F4", "key": "keySignature_2"},
+        )
+
+    def _forced_keys(self, rows: list[list[Staff]], keys: list[int]) -> list[str | None]:
+        """The key forced on each staff, top to bottom, where the model reads `keys`."""
+        by_top = dict(zip([s.min_y for row in rows for s in row], keys, strict=True))
+        forced: dict[float, str | None] = {}
+
+        def read_line(_model: object, _image: object, staff: Staff, _map: object) -> list:
+            return [_reading("G2", by_top[staff.min_y])]
+
+        def parse(*args: object, prefix: dict[str, str] | None = None) -> list:
+            forced[args[2].min_y] = (prefix or {}).get("key")  # type: ignore[attr-defined]
+            return []
+
+        image = np.zeros((10, 10), np.uint8)
+        with (
+            patch("homr.staff_parsing.clef_key_model.read_line", read_line),
+            patch("homr.staff_parsing.parse_staff_image", parse),
+        ):
+            parse_staffs(
+                Debug(image, "", False),
+                [MultiStaff(row, []) for row in rows],
+                image,
+                Config(),
+                clef_key=(None, image),  # type: ignore[arg-type]
+            )
+        return [forced[top] for top in sorted(forced)]
+
+    def test_the_staffs_of_a_system_are_compared(self) -> None:
+        rows = [[_staff(0), _staff(1), _staff(2)], [_staff(3), _staff(4), _staff(5)]]
+        two, three = "keySignature_2", "keySignature_3"
+        self.assertEqual(
+            self._forced_keys(rows, [2, 2, 0, 3, 3, 3]), [two, two, None, three, three, three]
+        )
+
+    def test_also_where_the_layout_changes_and_every_staff_is_read_alone(self) -> None:
+        rows = [[_staff(0), _staff(1), _staff(2)], [_staff(3, grand=True), _staff(4, grand=True)]]
+        two, three = "keySignature_2", "keySignature_3"
+        self.assertEqual(
+            self._forced_keys(rows, [2, 2, 0, 3, 3]), [two, two, None, three, three]
+        )
+
+
 class TestVoiceGuard(unittest.TestCase):
     def test_one_line_against_its_voice_is_not_forced(self) -> None:
-        from homr.clef_key_model import voice_prefixes
-
         lines = [[_reading("F4", 3)] for _ in range(5)] + [[_reading("C3", 3)]]
         prefixes = voice_prefixes(lines)
         self.assertEqual(prefixes[0], {"clef": "clef_F4", "key": "keySignature_3"})
         self.assertEqual(prefixes[5], {"key": "keySignature_3"})
 
     def test_a_voice_without_a_clear_majority_is_forced_line_by_line(self) -> None:
-        from homr.clef_key_model import voice_prefixes
-
         lines = [[_reading("C4", 0)], [_reading("F4", 0)], [_reading("C4", 0)], [_reading("F4", 0)]]
         self.assertEqual([p["clef"] for p in voice_prefixes(lines)], ["clef_C4", "clef_F4", "clef_C4", "clef_F4"])
 
     def test_a_short_voice_is_not_guarded(self) -> None:
-        from homr.clef_key_model import voice_prefixes
-
         lines = [[_reading("G2", 1)], [_reading("C1", 1)]]
         self.assertEqual([p["clef"] for p in voice_prefixes(lines)], ["clef_G2", "clef_C1"])
 
     def test_a_line_without_clef_continues_its_voice(self) -> None:
-        from homr.clef_key_model import voice_prefixes
-
         lines = [[_reading("F4", 2)], [_reading("none", 0, clef_p=1.0)]]
         self.assertEqual(
             voice_prefixes(lines)[1],
@@ -108,8 +199,6 @@ class TestVoiceGuard(unittest.TestCase):
         )
 
     def test_a_key_printed_on_a_line_without_clef_wins(self) -> None:
-        from homr.clef_key_model import voice_prefixes
-
         lines = [[_reading("C4", 2)], [_reading("none", 3, clef_p=1.0)]]
         self.assertEqual(
             voice_prefixes(lines)[1],
@@ -117,14 +206,10 @@ class TestVoiceGuard(unittest.TestCase):
         )
 
     def test_a_first_line_without_clef_forces_nothing(self) -> None:
-        from homr.clef_key_model import voice_prefixes
-
         lines = [[_reading("none", 0, clef_p=1.0)], [_reading("G2", 1)]]
         self.assertIsNone(voice_prefixes(lines)[0])
 
     def test_an_unsure_no_clef_reading_inherits_nothing(self) -> None:
-        from homr.clef_key_model import voice_prefixes
-
         lines = [[_reading("F4", 2)], [_reading("none", 0, clef_p=0.9)]]
         self.assertIsNone(voice_prefixes(lines)[1])
 

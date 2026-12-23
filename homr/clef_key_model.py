@@ -221,14 +221,59 @@ def _majority(values: list) -> object | None:
     return value if count >= VOICE_SHARE * len(values) else None
 
 
-def voice_prefixes(lines: list[list[LineReading]]) -> list[dict[str, str] | None]:
+def keys_against_system(system: list[list[LineReading]]) -> list[bool]:
+    """For every line of one printed system (all its staffs, top to bottom): is its key one
+    not to force, because at least as many staffs of the system surely read another one?
+    The staffs of a system mostly share their key signature. One that stands out may be a
+    transposing part, but also a misreading, and the model is sure of both; there the
+    transformer's own reading stays. Only staffs with a sure clef and key count, a grand
+    staff as two. (NBA, BWV 248 Nr. 28 and 46: the incipit in the old notation, printed
+    before the continuo's staff, gave 0 and 1 sharps with 1.000 where 2 and 3 are printed;
+    23 Dec 2026.)"""
+
+    def sure_keys(readings: list[LineReading]) -> list[int]:
+        return [
+            r.key
+            for r in readings
+            if r.clef in MIDDLE and r.clef_p >= CLEF_SURE and r.key_p >= KEY_SURE
+        ]
+
+    votes = Counter(key for readings in system for key in sure_keys(readings))
+    result = []
+    for readings in system:
+        own = {r.key for r in readings if r.key_p >= KEY_SURE}
+        result.append(
+            any(
+                count >= votes[key]
+                for key in own
+                for other, count in votes.items()
+                if other != key
+            )
+        )
+    return result
+
+
+def voice_prefixes(
+    lines: list[list[LineReading]], key_blocked: list[bool] | None = None
+) -> list[dict[str, str] | None]:
     """The prefix of each line of one voice (its lines in reading order), with a guard: a
     line's clef or key is not forced where the model surely read the voice's other lines
     with another one (most of them agreeing). A part keeps its clef and key from line to
     line, so one line that stands out is more likely a misreading than a change; there
     the transformer's own reading stays. (BGA, BWV 248 Nr. 43: one printed bass clef read
-    as C3 with 0.999 among bass clefs read as F4.)"""
+    as C3 with 0.999 among bass clefs read as F4.)
+
+    key_blocked: the lines whose key is not forced, nor continued on later lines, because it
+    stands against their system (keys_against_system)."""
+    blocked = key_blocked or [False] * len(lines)
     prefixes = [prefix_of_reading(readings) for readings in lines]
+    for i, prefix in enumerate(prefixes):
+        if blocked[i] and prefix and "key" in prefix:
+            eprint("Clef/key model: line", i, "of the voice reads", prefix["key"],
+                   "against the other staffs of its system: not forced")
+            del prefix["key"]
+            if not prefix:
+                prefixes[i] = None
     for i, prefix in enumerate(prefixes):
         if not prefix:
             continue
@@ -243,12 +288,14 @@ def voice_prefixes(lines: list[list[LineReading]]) -> list[dict[str, str] | None
                 del prefix[field]
         if not prefix:
             prefixes[i] = None
-    _inherit_on_lines_without_clef(lines, prefixes)
+    _inherit_on_lines_without_clef(lines, prefixes, blocked)
     return prefixes
 
 
 def _inherit_on_lines_without_clef(
-    lines: list[list[LineReading]], prefixes: list[dict[str, str] | None]
+    lines: list[list[LineReading]],
+    prefixes: list[dict[str, str] | None],
+    key_blocked: list[bool],
 ) -> None:
     """A line the model surely reads as printing no clef continues its voice (voice stacks
     cut lines from the middle of a system; old prints leave clefs out on later systems):
@@ -265,7 +312,7 @@ def _inherit_on_lines_without_clef(
         if no_clef and last and "clef" in last and prefixes[i] is None:
             inherited = {"clef": last["clef"]}
             r = readings[0]
-            if r.key != 0 and r.key_p >= KEY_SURE:
+            if r.key != 0 and r.key_p >= KEY_SURE and not key_blocked[i]:
                 inherited["key"] = f"keySignature_{r.key}"
             elif "key" in last:
                 inherited["key"] = last["key"]
