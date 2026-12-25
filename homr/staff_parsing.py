@@ -565,6 +565,7 @@ def parse_staffs(
             )
             readings: list[clef_key_model.LineReading] = []
             continued = None
+            clef_given = bool(prefix and "clef" in prefix)  # by --prefix: the user knows the clef
             if clef_key is not None:
                 readings = model_readings[(staff_index, voice)]
                 read, continued = clef_key_model.split_continued(model_prefix[(staff_index, voice)])
@@ -597,6 +598,7 @@ def parse_staffs(
                         model_doubted.get((staff_index, voice), False),
                         key_blocked.get((staff_index, voice), False),
                         result_staff,
+                        clef_given,
                     )
                     if isinstance(origin, tuple):
                         source = staffs[origin[0]]

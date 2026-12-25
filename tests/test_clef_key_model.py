@@ -281,6 +281,11 @@ class TestLineStart(unittest.TestCase):
         self.assertEqual((start["state"], start["against_voice"]), ("unsure", True))
         self.assertEqual(line_start([], None, None, False, False, [])["state"], "not_read")
 
+    def test_a_clef_the_user_gave(self) -> None:
+        none = [_reading("none", 0, clef_p=1.0)]
+        start = line_start(none, None, None, False, False, [], clef_given=True)
+        self.assertEqual(start["state"], "given")
+
     def test_clefs_and_keys_within_the_line(self) -> None:
         symbols = _line(
             ("clef_F4", ".", "."),

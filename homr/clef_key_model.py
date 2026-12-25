@@ -459,20 +459,24 @@ def line_start(
     doubted: bool,
     key_blocked: bool,
     symbols: list[EncodedSymbol],
+    clef_given: bool = False,
 ) -> dict[str, object]:
     """What a line starts with, for the layout (--line-starts).
     "state": "printed" (the model surely sees a clef), "continued" (surely none: the clef and
     key of an earlier line of the page are used), "carried" (surely none: those of the page
     before, --carry-in), "none" (surely none and nothing to continue: the line is read as the
     transformer guessed), "unsure" (the model is not sure of the clef, or its sure clef stands
-    against the voice's other lines: "against_voice"), "not_read" (no reading of the model).
+    against the voice's other lines: "against_voice"), "given" (the user gave the line's clef,
+    --prefix: the model's reading decides nothing), "not_read" (no reading of the model).
     "read": what the model read per five-line staff of the line (two for a grand staff).
     "clef", "key": what the line's reading starts with in the end (None: nothing written).
     "clefs_inside", "keys_inside": clefs and key signatures the transformer wrote after the
     line's first clef and key (a second clef at the start counts): a change within the line
     it claims, so what the line ends with is not what it starts with."""
     sure = [r.clef_p >= CLEF_SURE for r in readings]
-    if not readings:
+    if clef_given:
+        state = "given"
+    elif not readings:
         state = "not_read"
     elif prefix and prefix.get(CONTINUED):
         state = "carried" if origin == CARRIED else "continued"
