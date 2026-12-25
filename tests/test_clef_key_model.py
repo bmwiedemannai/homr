@@ -11,7 +11,9 @@ from homr.clef_key_model import (
     LineReading,
     _staff_start,
     annotate,
+    carried_prefix,
     keys_against_system,
+    line_start,
     merge_prefix,
     prefix_of_reading,
     voice_prefixes,
@@ -212,6 +214,86 @@ class TestVoiceGuard(unittest.TestCase):
     def test_an_unsure_no_clef_reading_inherits_nothing(self) -> None:
         lines = [[_reading("F4", 2)], [_reading("none", 0, clef_p=0.9)]]
         self.assertIsNone(voice_prefixes(lines)[1])
+
+    def test_first_lines_without_clef_continue_the_page_before(self) -> None:
+        none = [_reading("none", 0, clef_p=1.0)]
+        lines = [none, none, [_reading("F4", -1)], none]
+        carried = {"clef": "clef_C4", "key": "keySignature_-2"}
+        origins: list[int | None] = [None] * 4
+        found = voice_prefixes(lines, carried=carried, origins=origins)
+        self.assertEqual(found[0], {**carried, "continued": "yes"})
+        self.assertEqual(found[1], {**carried, "continued": "yes"})
+        self.assertEqual(found[2], {"clef": "clef_F4", "key": "keySignature_-1"})
+        self.assertEqual(found[3]["clef"], "clef_F4")  # type: ignore[index]
+        self.assertEqual(origins, [-1, -1, None, 2])
+
+    def test_a_printed_clef_is_not_replaced_by_the_page_before(self) -> None:
+        lines = [[_reading("G2", 1)], [_reading("none", 0, clef_p=1.0)]]
+        origins: list[int | None] = [None, None]
+        found = voice_prefixes(lines, carried={"clef": "clef_C1"}, origins=origins)
+        self.assertEqual(found[0], {"clef": "clef_G2", "key": "keySignature_1"})
+        self.assertEqual(found[1]["clef"], "clef_G2")  # type: ignore[index]
+        self.assertEqual(origins, [None, 0])
+
+    def test_nothing_changes_without_the_page_before(self) -> None:
+        lines = [[_reading("none", 0, clef_p=1.0)], [_reading("G2", 1)]]
+        origins: list[int | None] = [None, None]
+        self.assertEqual(voice_prefixes(lines, origins=origins), voice_prefixes(lines))
+        self.assertEqual(origins, [None, None])
+
+    def test_an_entry_of_the_carry_in_file(self) -> None:
+        self.assertEqual(
+            carried_prefix({"clef": "C4", "key": -2, "conf": 0.99}),
+            {"clef": "clef_C4", "key": "keySignature_-2"},
+        )
+        self.assertEqual(carried_prefix({"clef": "C4"}), {"clef": "clef_C4"})
+        self.assertIsNone(carried_prefix(None))
+        self.assertIsNone(carried_prefix({"clef": "perc", "key": 0}))
+        self.assertEqual(carried_prefix({"clef": "G2", "key": 9}), {"clef": "clef_G2"})
+
+    def test_the_voice_guard_marks_the_doubted_line(self) -> None:
+        lines = [[_reading("F4")], [_reading("C3")], [_reading("F4")], [_reading("F4")]]
+        doubted = [False] * 4
+        voice_prefixes(lines, doubted=doubted)
+        self.assertEqual(doubted, [False, True, False, False])
+
+
+class TestLineStart(unittest.TestCase):
+    def test_a_printed_clef(self) -> None:
+        symbols = _line(("clef_G2", ".", "."), ("keySignature_-2", ".", "."), ("note_4", "A4", "_"))
+        start = line_start([_reading("G2", -2)], {"clef": "clef_G2"}, None, False, False, symbols)
+        self.assertEqual(start["state"], "printed")
+        self.assertEqual((start["clef"], start["key"]), ("G2", -2))
+        self.assertEqual((start["clefs_inside"], start["keys_inside"]), ([], []))
+        self.assertEqual(start["read"], [{"clef": "G2", "clef_p": 0.999, "key": -2, "key_p": 0.999}])
+
+    def test_continued_carried_and_missing(self) -> None:
+        none = [_reading("none", 0, clef_p=1.0)]
+        continued = {"clef": "clef_C4", "continued": "yes"}
+        self.assertEqual(line_start(none, continued, 0, False, False, [])["state"], "continued")
+        self.assertEqual(line_start(none, continued, -1, False, False, [])["state"], "carried")
+        self.assertEqual(line_start(none, None, None, False, False, [])["state"], "none")
+
+    def test_an_unsure_or_doubted_clef(self) -> None:
+        unsure = [_reading("none", 0, clef_p=0.9)]
+        self.assertEqual(line_start(unsure, None, None, False, False, [])["state"], "unsure")
+        start = line_start([_reading("C3")], None, None, True, False, [])
+        self.assertEqual((start["state"], start["against_voice"]), ("unsure", True))
+        self.assertEqual(line_start([], None, None, False, False, [])["state"], "not_read")
+
+    def test_clefs_and_keys_within_the_line(self) -> None:
+        symbols = _line(
+            ("clef_F4", ".", "."),
+            ("clef_C4", ".", "."),
+            ("note_4", "A3", "_"),
+            ("keySignature_1", ".", "."),
+            ("note_4", "A3", "_"),
+        )
+        start = line_start([_reading("F4")], {"clef": "clef_F4"}, None, False, False, symbols)
+        self.assertEqual(start["clef"], "F4")
+        self.assertEqual(start["clefs_inside"], ["C4"])
+        self.assertIsNone(start["key"])
+        self.assertEqual(start["keys_inside"], [1])
 
 
 

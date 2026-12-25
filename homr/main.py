@@ -207,6 +207,10 @@ class ProcessingConfig:
     split_braces_from: int = 0
     # --clef-key-model: read every line's clef and key again, see homr/clef_key_model.py
     clef_key_model: str | None = None
+    # --line-starts: the layout says what every line starts with, see homr/clef_key_model.py
+    line_starts: bool = False
+    # --carry-in: the clef and key the page before left the staffs of the first system with
+    carry_in: list | None = None  # type: ignore[type-arg]
     # --legacy-staffs: find and group the staffs as before N2 (duplicates by their boxes, no
     # joined pieces, no empty reading of a squeezed staff), to reproduce older readings
     legacy_staffs: bool = False
@@ -288,8 +292,15 @@ def process_image(
         # one MusicXML file per section: <name>.musicxml, <name>.2.musicxml, ...
         section_files = []
         candidates = []
+        # --line-starts / --carry-in: what every line starts with, by the id of its Staff
+        line_starts: dict[int, dict[str, object]] | None = (
+            {} if config.line_starts or config.carry_in is not None else None
+        )
         for number, section in enumerate(sections, 1):
             transformer_config.candidates = []  # type: ignore[attr-defined]
+            section_starts: dict[int, dict[str, object]] | None = (
+                {} if line_starts is not None else None
+            )
             result_staffs = parse_staffs(
                 debug,
                 section,
@@ -301,6 +312,8 @@ def process_image(
                 octave_clef_image=octave_clef_image,
                 repair_tuplets=config.repair_tuplets,
                 clef_key=clef_key,
+                carry_in=config.carry_in if number == 1 else None,
+                line_starts=section_starts,
             )
             if lost_lower_staffs(section, result_staffs, config.split_braces_from):
                 # a brace of an orchestral score joins two staffs of one instrument: read
@@ -309,6 +322,7 @@ def process_image(
                 section = split_braced_staffs(section, config.split_braces_from)
                 sections[number - 1] = section
                 transformer_config.candidates = []  # type: ignore[attr-defined]
+                section_starts = {} if line_starts is not None else None
                 result_staffs = parse_staffs(
                     debug,
                     section,
@@ -320,7 +334,11 @@ def process_image(
                     octave_clef_image=octave_clef_image,
                     repair_tuplets=config.repair_tuplets,
                     clef_key=clef_key,
+                    carry_in=config.carry_in if number == 1 else None,
+                    line_starts=section_starts,
                 )
+            if line_starts is not None and section_starts is not None:
+                line_starts.update(section_starts)
             eprint("Writing XML", result_staffs)
             xml = generate_xml(xml_generator_args, result_staffs, title)
             section_file = (
@@ -336,7 +354,9 @@ def process_image(
         if config.write_layout:
             layout.write(
                 replace_extension(image_path, ".layout.json"),
-                layout.describe(sections, section_files, debug.bar_lines, to_input_image),
+                layout.describe(
+                    sections, section_files, debug.bar_lines, to_input_image, line_starts
+                ),
             )
             if debug.music_ink is not None and debug.input_shape is not None:
                 layout.write_ink(
@@ -547,6 +567,17 @@ def run_homr(
         eprint(f"Saved the generated musicxml at {output_path}")
 
 
+def _read_carry_in(path: str | None) -> list | None:  # type: ignore[type-arg]
+    """The "units" of a --carry-in file."""
+    if not path:
+        return None
+    with open(path, encoding="utf-8") as f:
+        units = json.load(f).get("units")
+    if not isinstance(units, list):
+        raise ValueError(f'{path}: no list "units"')
+    return units
+
+
 def _read_prefix(value: str | None) -> dict | None:  # type: ignore[type-arg]
     if not value:
         return None
@@ -619,6 +650,26 @@ def main() -> None:
         "clef and key signature at the start of every line again. Where it is sure and the "
         "transformer read something else, the clef or key is replaced and the notes follow "
         "(see homr/clef_key_model.py); the clef and key elements carry what it read.",
+    )
+    parser.add_argument(
+        "--line-starts",
+        action="store_true",
+        help="With --write-layout and --clef-key-model: every staff of the layout says what "
+        'its line starts with ("start"): what the model read there, whether the clef is '
+        "printed, continued from an earlier line of the page, carried from the page before "
+        "(--carry-in) or missing, and the clefs and key signatures the reading has within "
+        "the line. Whoever reads the pages of a score in a row carries clef and key from "
+        "page to page with it.",
+    )
+    parser.add_argument(
+        "--carry-in",
+        default=None,
+        help="A JSON file with the clef and key the page before left the staffs with: "
+        '{"units": [{"clef": "C4", "key": -2}, null, ...]}, one entry per staff of this '
+        "page's first system, top to bottom (a grand staff counts as one, null: nothing "
+        "known). Lines at the top of the page which print no clef continue them, as lines "
+        "further down continue the clef of an earlier line. Nothing is carried where the "
+        "first system has another number of staffs. Implies --line-starts.",
     )
     parser.add_argument(
         "--repair-tuplets",
@@ -748,6 +799,8 @@ def main() -> None:
         args.alternative_margin,
         args.split_braces_from,
         args.clef_key_model,
+        args.line_starts,
+        _read_carry_in(args.carry_in),
         args.legacy_staffs,
         args.transformer,
     )

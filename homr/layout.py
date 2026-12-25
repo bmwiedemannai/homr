@@ -104,13 +104,27 @@ def describe(  # type: ignore[no-untyped-def]
     files: list[str],
     bar_lines: list[RotatedBoundingBox],
     to_input,
+    line_starts: dict[int, dict[str, object]] | None = None,
 ) -> dict[str, object]:
-    """The layout in pixels of the image which was given to homr."""
+    """The layout in pixels of the image which was given to homr.
+    line_starts (--line-starts): what every line starts with, by the id of its Staff
+    (clef_key_model.line_start); each staff of the layout then has it as "start", a grand
+    staff's two staffs each with their own reading, "from" as {"system", "staff"} of the
+    layout."""
 
     def point(x: float, y: float) -> list[int]:
         px, py = to_input((float(x), float(y)))
         return [round(px), round(py)]
 
+    place: dict[int, dict[str, int]] = {}  # id of a Staff -> its first staff in the layout
+    count = 0
+    for section in sections:
+        for row in section:
+            index = 0
+            for staff in row.staffs:
+                place[id(staff)] = {"system": count, "staff": index}
+                index += max(len(staff.grid[0].y) // 5, 1) if staff.grid else 1
+            count += 1
     systems = []
     section_list = []
     for file, section in zip(files, sections, strict=True):
@@ -135,6 +149,19 @@ def describe(  # type: ignore[no-untyped-def]
                             "lines": lines,
                         }
                     )
+                    start = (line_starts or {}).get(id(staff))
+                    if start is not None:
+                        mine = dict(start)
+                        readings = mine.get("read")
+                        if isinstance(readings, list):
+                            mine["read"] = (
+                                readings[first // lines_per_staff]
+                                if first // lines_per_staff < len(readings)
+                                else None
+                            )
+                        if "from" in mine:
+                            mine["from"] = place.get(mine["from"])  # type: ignore[call-overload]
+                        staffs[-1]["start"] = mine
             top = min(staff.min_y for staff in row.staffs)
             bottom = max(staff.max_y for staff in row.staffs)
             left = min(staff.min_x for staff in row.staffs)

@@ -449,6 +449,8 @@ def parse_staffs(
     octave_clef_image: NDArray | None = None,
     repair_tuplets: bool = False,
     clef_key: "tuple[clef_key_model.ClefKeyModel, NDArray] | None" = None,
+    carry_in: list[object] | None = None,
+    line_starts: dict[int, dict[str, object]] | None = None,
 ) -> list[list[EncodedSymbol]]:
     """
     Dewarps each staff and then runs it through an algorithm which extracts
@@ -465,6 +467,13 @@ def parse_staffs(
     clef_key: a model which reads every line's clef and key signature before the
     transformer does, with the grayscale image the user provided; where it is sure, they
     are the line's forced prefix, see homr/clef_key_model.py.
+
+    carry_in: per staff of the first of these systems the clef and key the page before left
+    it with (--carry-in; an entry is {"clef": "C4", "key": -2, ...} or None), used where the
+    first system has as many staffs as there are entries.
+
+    line_starts: filled with what every line starts with (clef_key_model.line_start), by
+    the id of its Staff; "from" there is the id of the Staff a continued clef is from.
     """
     parts = [tuple(range(len(row.staffs))) for row in staffs]
     systems = list(range(len(staffs)))  # the printed system each row of staffs is from
@@ -494,6 +503,20 @@ def parse_staffs(
     # the staffs of a system each other's key
     model_prefix: dict[tuple[int, int], dict[str, str] | None] = {}
     model_readings: dict[tuple[int, int], list[clef_key_model.LineReading]] = {}
+    model_origin: dict[tuple[int, int], tuple[int, int] | int | None] = {}
+    model_doubted: dict[tuple[int, int], bool] = {}
+    key_blocked: dict[tuple[int, int], bool] = {}
+    carried_of_voice: dict[int, dict[str, str]] = {}
+    if carry_in is not None and staffs:
+        if not lines_belong_together or len(parts[0]) != len(carry_in):
+            eprint("Carry-in:", len(carry_in), "staffs before this page,",
+                   len(parts[0]) if lines_belong_together else "single",
+                   "staffs in its first system: nothing carried")
+        else:
+            for slot, voice in enumerate(parts[0]):
+                carried = clef_key_model.carried_prefix(carry_in[slot])
+                if carried:
+                    carried_of_voice[voice] = carried
     if clef_key is not None:
         for voice in range(number_of_voices):
             keys = [k for k, row in enumerate(staffs) if voice in parts[k]]
@@ -502,7 +525,6 @@ def parse_staffs(
                 model_readings[(k, voice)] = clef_key_model.read_line(
                     clef_key[0], clef_key[1], staff, page_to_input_image
                 )
-        key_blocked: dict[tuple[int, int], bool] = {}
         for system in sorted(set(systems)):
             in_system = [line for line in sorted(model_readings) if systems[line[0]] == system]
             against = clef_key_model.keys_against_system([model_readings[x] for x in in_system])
@@ -511,12 +533,24 @@ def parse_staffs(
             keys = [k for k, row in enumerate(staffs) if voice in parts[k]]
             groups = [keys] if lines_belong_together else [[k] for k in keys]
             for group in groups:
+                origins: list[int | None] = [None] * len(group)
+                doubted = [False] * len(group)
                 found = clef_key_model.voice_prefixes(
                     [model_readings[(k, voice)] for k in group],
                     [key_blocked[(k, voice)] for k in group],
+                    # the page before speaks for the voice only where its first line is in
+                    # the page's first system
+                    carried_of_voice.get(voice) if group and group[0] == 0 else None,
+                    origins,
+                    doubted,
                 )
-                for k, prefix in zip(group, found, strict=True):
+                for n, (k, prefix) in enumerate(zip(group, found, strict=True)):
                     model_prefix[(k, voice)] = prefix
+                    origin = origins[n]
+                    model_origin[(k, voice)] = (
+                        (group[origin], voice) if origin is not None and origin >= 0 else origin
+                    )
+                    model_doubted[(k, voice)] = doubted[n]
     for voice in range(number_of_voices):
         for staff_index, row in enumerate(staffs):
             if voice not in parts[staff_index]:
@@ -553,6 +587,21 @@ def parse_staffs(
             record_candidates(config, i, staff_index, voice, result_staff)
             if continued:
                 clef_key_model.reclef_line(result_staff, continued)
+            if clef_key is not None:
+                origin = model_origin.get((staff_index, voice))
+                if line_starts is not None:
+                    start = clef_key_model.line_start(
+                        readings,
+                        model_prefix[(staff_index, voice)],
+                        origin if isinstance(origin, int) else None,
+                        model_doubted.get((staff_index, voice), False),
+                        key_blocked.get((staff_index, voice), False),
+                        result_staff,
+                    )
+                    if isinstance(origin, tuple):
+                        source = staffs[origin[0]]
+                        start["from"] = id(source.staffs[parts[origin[0]].index(voice)])
+                    line_starts[id(staff)] = start
             i += 1
             if len(result_staff) == 0:
                 eprint("Skipping empty staff", i - 1)

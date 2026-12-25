@@ -22,6 +22,15 @@ the clef and key of its voice's previous line: it is read freely and its notes a
 them afterwards (reclef_line); a grand staff gets the key only (its decoder prefix has no
 clef), where both of its staffs show the same one. A prefix the user gave (--prefix) wins.
 The clef and key symbols of the line carry what the model read in their check ("model").
+
+A page is read alone, so the first lines of a page whose print leaves the clefs out have no
+previous line. --carry-in gives them one: the clef and key the staffs of the page's first
+system start with by the page before (whoever runs homr over the pages of a score takes
+them from that page's layout, see --line-starts). They are continued like those of a line
+of the page itself, and the clef says so in its check ("carried").
+--line-starts writes into the layout what every line starts with (line_start): what the
+model read, whether the clef is printed, continued from a line of the page, carried from the
+page before or missing, and whether the reading has a clef or key signature within the line.
 """
 
 from collections import Counter
@@ -254,7 +263,11 @@ def keys_against_system(system: list[list[LineReading]]) -> list[bool]:
 
 
 def voice_prefixes(
-    lines: list[list[LineReading]], key_blocked: list[bool] | None = None
+    lines: list[list[LineReading]],
+    key_blocked: list[bool] | None = None,
+    carried: dict[str, str] | None = None,
+    origins: list[int | None] | None = None,
+    doubted: list[bool] | None = None,
 ) -> list[dict[str, str] | None]:
     """The prefix of each line of one voice (its lines in reading order), with a guard: a
     line's clef or key is not forced where the model surely read the voice's other lines
@@ -264,7 +277,13 @@ def voice_prefixes(
     as C3 with 0.999 among bass clefs read as F4.)
 
     key_blocked: the lines whose key is not forced, nor continued on later lines, because it
-    stands against their system (keys_against_system)."""
+    stands against their system (keys_against_system).
+    carried: the clef and key the voice starts the page with by the page before (--carry-in):
+    lines without clef continue them until a line prints its own.
+    origins (filled in, one per line): for a line which continues a clef the index of the line
+    it is from, CARRIED for the page before; None for a line which continues nothing.
+    doubted (filled in, one per line): the line's sure clef was not forced because it stands
+    against the voice's other lines."""
     blocked = key_blocked or [False] * len(lines)
     prefixes = [prefix_of_reading(readings) for readings in lines]
     for i, prefix in enumerate(prefixes):
@@ -286,16 +305,23 @@ def voice_prefixes(
                 eprint("Clef/key model: line", i, "of the voice reads", prefix[field],
                        "against", majority, "on its other lines: not forced")
                 del prefix[field]
+                if field == "clef" and doubted is not None:
+                    doubted[i] = True
         if not prefix:
             prefixes[i] = None
-    _inherit_on_lines_without_clef(lines, prefixes, blocked)
+    _inherit_on_lines_without_clef(lines, prefixes, blocked, carried, origins)
     return prefixes
+
+
+CARRIED = -1  # origin of a clef continued from the page before (--carry-in)
 
 
 def _inherit_on_lines_without_clef(
     lines: list[list[LineReading]],
     prefixes: list[dict[str, str] | None],
     key_blocked: list[bool],
+    carried: dict[str, str] | None = None,
+    origins: list[int | None] | None = None,
 ) -> None:
     """A line the model surely reads as printing no clef continues its voice (voice stacks
     cut lines from the middle of a system; old prints leave clefs out on later systems):
@@ -303,8 +329,12 @@ def _inherit_on_lines_without_clef(
     signature printed on that line (a sure one other than none) wins over the inherited key.
     Without such a previous line nothing is forced. Grand staffs are left alone. The prefix is
     marked CONTINUED: the line is read freely and moved to it afterwards (split_continued).
-    (BGA, BWV 248 Nr. 28 B-01: a bass line starting mid-system was read G2 and lost 6 bars.)"""
-    last: dict[str, str] | None = None
+    (BGA, BWV 248 Nr. 28 B-01: a bass line starting mid-system was read G2 and lost 6 bars.)
+    carried: what the page before left the voice with (--carry-in); it stands for a previous
+    line with a prefix until a line of the page prints its own clef. (Breitkopf 1812, Mozart
+    K. 626: clef and key on some systems only; 333 staffs read with key 0, 25 Dec 2026.)"""
+    last: dict[str, str] | None = dict(carried) if carried and "clef" in carried else None
+    source: int | None = CARRIED if last else None
     for i, readings in enumerate(lines):
         no_clef = (
             len(readings) == 1 and readings[0].clef == "none" and readings[0].clef_p >= CLEF_SURE
@@ -317,10 +347,14 @@ def _inherit_on_lines_without_clef(
             elif "key" in last:
                 inherited["key"] = last["key"]
             eprint("Clef/key model: line", i, "of the voice prints no clef: continues with",
-                   inherited)
+                   inherited, *(["from the page before"] if source == CARRIED else []))
             inherited[CONTINUED] = "yes"
             prefixes[i] = inherited
+            if origins is not None:
+                origins[i] = source
         if prefixes[i] and "clef" in prefixes[i]:
+            if not prefixes[i].get(CONTINUED):
+                source = i
             last = prefixes[i]
 
 
@@ -404,6 +438,97 @@ def reclef_line(symbols: list[EncodedSymbol], continued: dict[str, str]) -> None
             key = EncodedSymbol(continued["key"], position=symbols[start].position)
             symbols.insert(start + 1, key)
     eprint("Clef/key model: line read freely as", old_clef, old_key, "moved to", new_clef, new_key)
+
+
+def carried_prefix(entry: object) -> dict[str, str] | None:
+    """One entry of a --carry-in file ({"clef": "C4", "key": -2, ...} or null) as the prefix
+    the voice continues, or None where it names no clef the transformer can write."""
+    if not isinstance(entry, dict) or entry.get("clef") not in MIDDLE:
+        return None
+    prefix = {"clef": "clef_" + str(entry["clef"])}
+    key = entry.get("key")
+    if isinstance(key, int) and not isinstance(key, bool) and key in KEYS:
+        prefix["key"] = f"keySignature_{key}"
+    return prefix
+
+
+def line_start(
+    readings: list[LineReading],
+    prefix: dict[str, str] | None,
+    origin: int | None,
+    doubted: bool,
+    key_blocked: bool,
+    symbols: list[EncodedSymbol],
+) -> dict[str, object]:
+    """What a line starts with, for the layout (--line-starts).
+    "state": "printed" (the model surely sees a clef), "continued" (surely none: the clef and
+    key of an earlier line of the page are used), "carried" (surely none: those of the page
+    before, --carry-in), "none" (surely none and nothing to continue: the line is read as the
+    transformer guessed), "unsure" (the model is not sure of the clef, or its sure clef stands
+    against the voice's other lines: "against_voice"), "not_read" (no reading of the model).
+    "read": what the model read per five-line staff of the line (two for a grand staff).
+    "clef", "key": what the line's reading starts with in the end (None: nothing written).
+    "clefs_inside", "keys_inside": clefs and key signatures the transformer wrote after the
+    line's first clef and key (a second clef at the start counts): a change within the line
+    it claims, so what the line ends with is not what it starts with."""
+    sure = [r.clef_p >= CLEF_SURE for r in readings]
+    if not readings:
+        state = "not_read"
+    elif prefix and prefix.get(CONTINUED):
+        state = "carried" if origin == CARRIED else "continued"
+    elif not all(sure) or doubted:
+        state = "unsure"
+    elif all(r.clef == "none" for r in readings):
+        state = "none"
+    elif any(r.clef == "none" for r in readings):
+        state = "unsure"  # a grand staff with a clef on one of its staffs only
+    else:
+        state = "printed"
+    out: dict[str, object] = {
+        "state": state,
+        "read": [
+            {
+                "clef": r.clef,
+                "clef_p": round(r.clef_p, 4),
+                "key": r.key,
+                "key_p": round(r.key_p, 4),
+            }
+            for r in readings
+        ],
+    }
+    if doubted:
+        out["against_voice"] = True
+    if key_blocked:
+        out["key_against_system"] = True
+    clef = key = None
+    clefs_inside: list[str] = []
+    keys_inside: list[int] = []
+    seen_note = False
+    for s in symbols:
+        if s.rhythm.startswith(("note", "rest")):
+            seen_note = True
+        if is_lower_position(s.position):
+            continue
+        if s.rhythm.startswith("clef_"):
+            name = s.rhythm[len("clef_") :]
+            if clef is None and not seen_note:
+                clef = name
+            else:
+                clefs_inside.append(name)
+        elif s.rhythm.startswith("keySignature_"):
+            try:
+                number = int(s.rhythm[len("keySignature_") :])
+            except ValueError:
+                continue
+            if key is None and not seen_note:
+                key = number
+            else:
+                keys_inside.append(number)
+    out["clef"] = clef
+    out["key"] = key
+    out["clefs_inside"] = clefs_inside
+    out["keys_inside"] = keys_inside
+    return out
 
 
 def merge_prefix(
