@@ -59,6 +59,18 @@ barline . . . . .""",
 note_4 F5 _ _ _ upper&note_4 B4 _ _ _ upper2
 note_2 G5 _ _ _ upper&note_2 C5 _ _ _ upper2
 barline . . . . .""",
+        # Repeat signs: a repeat starts with the measure after its sign, also where the
+        # same sign ends another one
+        """note_1 E4 _ _ _ upper&note_1 C3 _ _ _ lower
+repeatStart . . . . .
+note_1 F4 _ _ _ upper&note_1 C3 _ _ _ lower
+barline . . . . .
+note_1 G4 _ _ _ upper&note_1 C3 _ _ _ lower
+repeatEndStart . . . . .
+note_1 A4 _ _ _ upper&note_1 C3 _ _ _ lower
+repeatEnd . . . . .
+note_1 B4 _ _ _ upper&note_1 C3 _ _ _ lower
+barline . . . . .""",
     ],
 )
 def test_round_trip(body: str) -> None:

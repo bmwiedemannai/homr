@@ -264,7 +264,8 @@ def build_measures(
             measure_number += 1
             current_measure = ET.Element("measure", number=str(measure_number))
 
-            barline = build_or_get_barline(current_measure, "right")
+            # the repeat starts with the measure after the sign: its left barline
+            barline = build_or_get_barline(current_measure, "left")
             build_repeat(symbol, barline)
             check_barline(barline, symbol)
         elif rhythm == "repeatEnd":
@@ -283,7 +284,7 @@ def build_measures(
             close_current_measure()
             measure_number += 1
             current_measure = ET.Element("measure", number=str(measure_number))
-            barline = build_or_get_barline(current_measure, "right")
+            barline = build_or_get_barline(current_measure, "left")
             build_repeat(EncodedSymbol("repeatStart"), barline)
             check_barline(barline, symbol)
         elif rhythm.startswith("voltaStart"):

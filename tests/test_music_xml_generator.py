@@ -869,6 +869,44 @@ barline . . . . ."""
         self.assertIsNotNone(repeat)
         self.assertEqual(repeat.get("direction"), "backward")  # type: ignore[union-attr]
 
+    def test_repeat_start_stands_left_of_the_measure_it_opens(self) -> None:
+        """
+        A repeat sign after a pickup ends the pickup and opens the next measure. It was
+        written as the right barline of that next measure: one measure late.
+        """
+        pickup_then_repeat = """clef_G2 _ _ _ _ upper
+keySignature_0 . . . . .
+timeSignature/4 . . . . .
+note_4 C5 _ _ _ upper
+repeatStart . . . . .
+note_1 D5 _ _ _ upper
+barline . . . . .
+note_1 E5 _ _ _ upper
+repeatEndStart . . . . .
+note_1 F5 _ _ _ upper
+repeatEnd . . . . ."""
+        tokens = read_token_lines(pickup_then_repeat.splitlines())
+        xml = generate_xml(XmlGeneratorArguments(), [tokens], "")
+        measures = xml.findall("part/measure")
+        signs = [
+            sorted(
+                (b.get("location", ""), r.get("direction", ""))
+                for b in measure.findall("barline")
+                for r in b.findall("repeat")
+            )
+            for measure in measures
+        ]
+        self.assertEqual(
+            signs,
+            [
+                [],
+                [("left", "forward")],
+                [("right", "backward")],
+                [("left", "forward"), ("right", "backward")],
+            ],
+        )
+        self.assertEqual([_pitch(n) for m in measures for n in _notes(m)], ["C", "D", "E", "F"])
+
     def test_repeat_split_off_a_chord_wins_over_a_following_plain_barline(self) -> None:
         repeat_then_barline = """clef_G2 _ _ _ _ upper&clef_F4 _ _ _ _ lower
 keySignature_0 . . . . .
