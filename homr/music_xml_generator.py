@@ -785,7 +785,9 @@ def build_barline_ending(volta: EncodedSymbol, xml: ET.Element, volta_number: in
         type_ = "discontinue"
     else:
         raise ValueError("Unknown ending " + str(volta))
-    ET.SubElement(xml, "ending", type=type_, number=str(volta_number))
+    # MusicXML wants the ending before the repeat of the same barline
+    at = next((i for i, child in enumerate(xml) if child.tag == "repeat"), len(xml))
+    xml.insert(at, ET.Element("ending", type=type_, number=str(volta_number)))
 
 
 def build_repeat(barline: EncodedSymbol, xml: ET.Element) -> None:

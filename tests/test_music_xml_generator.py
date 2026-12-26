@@ -869,7 +869,28 @@ barline . . . . ."""
         self.assertIsNotNone(repeat)
         self.assertEqual(repeat.get("direction"), "backward")  # type: ignore[union-attr]
 
-    def test_repeat_start_stands_left_of_the_measure_it_opens(self) -> None:
+    def test_ending_stands_before_the_repeat_of_its_barline(self) -> None:
+        """MusicXML orders the children of a barline: an ending comes before a repeat."""
+        repeat_then_volta = """clef_G2 _ _ _ _ upper
+keySignature_0 . . . . .
+timeSignature/4 . . . . .
+note_1 C5 _ _ _ upper
+repeatStart . . . . .
+voltaStart . . . . .
+note_1 D5 _ _ _ upper
+repeatEnd . . . . .
+voltaStop . . . . .
+note_1 E5 _ _ _ upper
+barline . . . . ."""
+        tokens = read_token_lines(repeat_then_volta.splitlines())
+        xml = generate_xml(XmlGeneratorArguments(), [tokens], "")
+        orders = [
+            [child.tag for child in barline if child.tag in ("ending", "repeat")]
+            for barline in xml.iter("barline")
+        ]
+        self.assertIn(["ending", "repeat"], orders)
+        self.assertNotIn(["repeat", "ending"], orders)
+
         """
         A repeat sign after a pickup ends the pickup and opens the next measure. It was
         written as the right barline of that next measure: one measure late.
