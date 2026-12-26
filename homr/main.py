@@ -50,7 +50,7 @@ from homr.staff_detection import (
 from homr.staff_parsing import parse_staffs
 from homr import layout
 from homr.staff_position_save_load import load_staff_positions, save_staff_positions
-from homr.system_repair import lost_lower_staffs, repair_systems, split_braced_staffs
+from homr.system_repair import read_section, repair_systems
 from homr.title_detection import detect_title, download_ocr_weights
 from homr.transformer import weights
 from homr.transformer.configs import Config, FilePaths, default_config
@@ -296,47 +296,31 @@ def process_image(
         line_starts: dict[int, dict[str, object]] | None = (
             {} if config.line_starts or config.carry_in is not None else None
         )
-        for number, section in enumerate(sections, 1):
-            transformer_config.candidates = []  # type: ignore[attr-defined]
-            section_starts: dict[int, dict[str, object]] | None = (
-                {} if line_starts is not None else None
-            )
-            result_staffs = parse_staffs(
-                debug,
-                section,
-                image,
-                selected_staff=config.selected_staff,
-                config=transformer_config,
-                page_to_input_image=to_input_image,
-                all_staffs=multi_staffs,
-                octave_clef_image=octave_clef_image,
-                repair_tuplets=config.repair_tuplets,
-                clef_key=clef_key,
-                carry_in=config.carry_in if number == 1 else None,
-                line_starts=section_starts,
-            )
-            if lost_lower_staffs(section, result_staffs, config.split_braces_from):
-                # a brace of an orchestral score joins two staffs of one instrument: read
-                # them one by one, see system_repair.split_braced_staffs
-                eprint("A grand staff lost its lower staff, its staffs are read one by one")
-                section = split_braced_staffs(section, config.split_braces_from)
-                sections[number - 1] = section
+        for number in range(1, len(sections) + 1):
+            section_starts: dict[int, dict[str, object]] | None = None
+
+            def read(rows: list[MultiStaff], page_rows: list[MultiStaff]) -> list[list]:  # type: ignore[type-arg]
+                nonlocal section_starts
                 transformer_config.candidates = []  # type: ignore[attr-defined]
                 section_starts = {} if line_starts is not None else None
-                result_staffs = parse_staffs(
+                return parse_staffs(
                     debug,
-                    section,
+                    rows,
                     image,
                     selected_staff=config.selected_staff,
                     config=transformer_config,
                     page_to_input_image=to_input_image,
-                    all_staffs=multi_staffs,
+                    all_staffs=page_rows,
                     octave_clef_image=octave_clef_image,
                     repair_tuplets=config.repair_tuplets,
                     clef_key=clef_key,
-                    carry_in=config.carry_in if number == 1 else None,
+                    carry_in=config.carry_in if number == 1 else None,  # noqa: B023
                     line_starts=section_starts,
                 )
+
+            result_staffs = read_section(
+                sections, number - 1, multi_staffs, read, config.split_braces_from
+            )
             if line_starts is not None and section_starts is not None:
                 line_starts.update(section_starts)
             eprint("Writing XML", result_staffs)

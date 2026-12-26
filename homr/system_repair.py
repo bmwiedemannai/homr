@@ -497,6 +497,37 @@ def lost_lower_staffs(section: list[MultiStaff], voices: list[list], min_staffs:
     )
 
 
+def read_section(  # type: ignore[no-untyped-def]
+    sections: list[list[MultiStaff]],
+    index: int,
+    page_rows: list[MultiStaff],
+    read,
+    min_staffs: int,
+) -> list[list]:  # type: ignore[type-arg]
+    """
+    Reads one section of the page: read(rows of the section, rows of the whole page) gives
+    its voices. Where a grand staff of a large system lost its lower staff, the section is
+    read again with single staffs (split_braced_staffs) and takes its place in sections.
+
+    The rows of the page limit how far a staff image reaches (StaffRegions). For the second
+    reading they are the rows as they are read now: with the unsplit pair among them, the
+    image of its upper half ended at that half's own top line and the image of the lower
+    half began at its own bottom line, so that the transformer got the band beside the
+    staff (Peters full score of Haydn's Creation: 86 of 437 bars of the lower halves right,
+    414 with the rows as read; 26 Dec 2026).
+    """
+    section = sections[index]
+    voices = read(section, page_rows)
+    if lost_lower_staffs(section, voices, min_staffs):
+        # a brace of an orchestral score joins two staffs of one instrument: read
+        # them one by one, see split_braced_staffs
+        eprint("A grand staff lost its lower staff, its staffs are read one by one")
+        section = split_braced_staffs(section, min_staffs)
+        sections[index] = section
+        voices = read(section, [row for rows in sections for row in rows])
+    return voices
+
+
 def repair_systems(
     debug: Debug, staffs: list[MultiStaff], join_pieces: bool = True
 ) -> list[MultiStaff]:
