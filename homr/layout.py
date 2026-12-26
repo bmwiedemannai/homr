@@ -32,31 +32,59 @@ from homr.type_definitions import NDArray
 MIN_INK_CONTRAST = 40
 JOINED_SHARE_OF_ROWS = 0.95
 STAFF_SAMPLE_UNITS = 8
+LOOK_LEFT_UNITS = 4
+LOOK_RIGHT_UNITS = 2
+MAX_LINE_UNITS = 3.5
 
 
-def _ink(region: NDArray, staff: NDArray | None = None) -> NDArray:
-    """Mask (0/255) of what is printed in a piece of the page. The cut is nearer to the
-    paper than to the darkest ink, so that thin strokes a scanner turned grey still count.
-
-    The paper is the median of the piece. Beside a thick bracket most of the piece is ink:
-    its median is the ink, nothing is darker, and the piece looked empty (Peters full score
-    of Haydn's Creation: 110 of 428 printed systems fell apart there, 26 Dec 2026). staff is
-    a piece of a staff next to it, which shows what paper and ink look like at this place of
-    the page (its lines are the ink): where the median of the piece is nearer to that ink
-    than to that paper, the cut is the middle between the two. A piece whose median is
-    paper is cut as before."""
+def _ink(region: NDArray) -> NDArray:
+    """Mask (0/255) of what is printed in a piece of the page: the paper is its median,
+    and the cut is nearer to the paper than to the darkest ink, so that thin strokes a
+    scanner turned grey still count."""
     if region.size == 0:
         return np.zeros((1, 1), np.uint8)
     paper, darkest = float(np.median(region)), float(region.min())
-    if staff is not None and staff.size > 0:
-        staff_paper = float(np.percentile(staff, 95))
-        staff_ink = float(np.percentile(staff, 5))
-        middle = (staff_paper + staff_ink) / 2
-        if staff_paper - staff_ink >= MIN_INK_CONTRAST and paper < middle:
-            return (region < middle).astype(np.uint8) * 255
     if paper - darkest < MIN_INK_CONTRAST:  # nothing printed here
         return np.zeros(region.shape, np.uint8)
     return (region < paper - 0.3 * (paper - darkest)).astype(np.uint8) * 255
+
+
+def _thick_line_rows(wide: NDArray, core: tuple[int, int], staff: NDArray, widest: float) -> NDArray:
+    """Per row of the piece between two staffs: does a dark run cross it which is narrow
+    and has paper on both sides?
+
+    Beside a thick bracket most of the piece is ink: its median is the ink, nothing is
+    darker, and to _ink the piece looks empty (Peters full score of Haydn's Creation: 110
+    of 428 printed systems fell apart there, 26 Dec 2026). staff is a piece of the staff
+    next to it, which shows what paper and ink look like at this place of the page (its
+    lines are the ink); the cut is the middle between the two. wide is the piece with
+    LOOK_LEFT_UNITS more of the page to its left and LOOK_RIGHT_UNITS to its right; the
+    piece itself is the columns core[0] to core[1].
+
+    Dark alone is no line: a shadow at the margin, the black border of a scan, a grey
+    block or an inverted page fill the piece too. A row counts only where a dark run
+    which touches the piece starts and stops inside wide, with paper on either side, and
+    is not wider than widest (bracket and line run together where a scan is coarse). A
+    piece that is dark without such a run says nothing."""
+    rows = np.zeros(wide.shape[0], bool)
+    if staff.size == 0 or wide.shape[1] <= core[0]:
+        return rows
+    staff_paper = float(np.percentile(staff, 95))
+    staff_ink = float(np.percentile(staff, 5))
+    if staff_paper - staff_ink < MIN_INK_CONTRAST:
+        return rows
+    middle = (staff_paper + staff_ink) / 2
+    if float(np.median(wide[:, core[0] : core[1]])) >= middle:  # the median is paper: _ink saw it right
+        return rows
+    dark = np.zeros((wide.shape[0], wide.shape[1] + 2), bool)
+    dark[:, 1:-1] = wide < middle
+    for number, row in enumerate(dark):
+        starts = np.flatnonzero(~row[:-1] & row[1:])  # first column of a run, in wide
+        stops = np.flatnonzero(row[:-1] & ~row[1:])  # one past its last column
+        inside = (starts > 0) & (stops < wide.shape[1])  # paper on either side
+        touches = (starts < core[1]) & (stops > core[0])
+        rows[number] = bool((inside & touches & (stops - starts <= widest)).any())
+    return rows
 
 
 def are_joined(image: NDArray, upper: Staff, lower: Staff) -> bool:
@@ -64,15 +92,25 @@ def are_joined(image: NDArray, upper: Staff, lower: Staff) -> bool:
     a, b = upper.grid[0], lower.grid[0]
     unit = (a.y[4] - a.y[0]) / 4
     x = int(max(a.x, b.x))
-    gap = image[
-        int(a.y[-1] + unit / 2) : int(b.y[0] - unit / 2),
-        max(int(x - 1.5 * unit), 0) : int(x + 1.5 * unit),
-    ]
+    top, bottom = int(a.y[-1] + unit / 2), int(b.y[0] - unit / 2)
+    left, right = max(int(x - 1.5 * unit), 0), int(x + 1.5 * unit)
+    gap = image[top:bottom, left:right]
+    if gap.ndim > 2:  # noqa: PLR2004
+        gap = gap.min(axis=2)
+    if gap.size == 0:
+        return False
+    if float(_ink(gap).any(axis=1).mean()) > JOINED_SHARE_OF_ROWS:
+        return True
+    # not by the median of the piece. A thick bracket beside the line?
+    far_left = max(int(x - (1.5 + LOOK_LEFT_UNITS) * unit), 0)
+    wide = image[top:bottom, far_left : int(x + (1.5 + LOOK_RIGHT_UNITS) * unit)]
     # the upper staff from its left end on: paper and the ink of its lines at this place
     staff = image[int(a.y[0]) : int(a.y[-1]) + 1, max(x, 0) : int(x + STAFF_SAMPLE_UNITS * unit)]
-    if gap.ndim > 2:  # noqa: PLR2004
-        gap, staff = gap.min(axis=2), staff.min(axis=2)
-    return gap.size > 0 and float(_ink(gap, staff).any(axis=1).mean()) > JOINED_SHARE_OF_ROWS
+    if wide.ndim > 2:  # noqa: PLR2004
+        wide, staff = wide.min(axis=2), staff.min(axis=2)
+    core = (left - far_left, left - far_left + gap.shape[1])
+    rows = _thick_line_rows(wide, core, staff, MAX_LINE_UNITS * unit)
+    return float(rows.mean()) > JOINED_SHARE_OF_ROWS
 
 
 def regroup_by_system_line(image: NDArray, systems: list[MultiStaff]) -> list[MultiStaff]:
