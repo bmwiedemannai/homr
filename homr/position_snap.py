@@ -14,10 +14,13 @@ so each note (or chord) is paired with a notehead column:
   within MAX_DX staff spaces and leaves the rest unpaired (they keep the
   attention position).
 
-Chord members take the head of their column that is nearest in y.
+Chord members take the head of their column that is nearest in y. Two voices on one
+pitch of one staff (a unison) are printed as one head and share it: the second one
+must not take the next free head, which in a system of two staffs is a head of the
+other staff.
 """
 
-from homr.transformer.vocabulary import EncodedSymbol
+from homr.transformer.vocabulary import EncodedSymbol, is_lower_position
 
 COLUMN_DX = 0.8  # heads closer than this (staff spaces) in x form one column
 MAX_DX = 3.0  # farthest pairing in the alignment (staff spaces)
@@ -106,13 +109,18 @@ def snap_to_noteheads(
     moved = 0
     for gi, ci in pairs.items():
         free = list(columns[ci])
+        taken: dict[tuple[bool, str], tuple[float, float]] = {}
         for symbol in groups[gi]:
             if not free:
                 break
-            y = symbol.image_coordinates[1]  # type: ignore[index]
-            head = min(free, key=lambda h: abs(h[1] - y))
-            if len(free) > 1:
-                free.remove(head)
+            voice = (is_lower_position(symbol.position), symbol.pitch)
+            head = taken.get(voice)
+            if head is None:
+                y = symbol.image_coordinates[1]  # type: ignore[index]
+                head = min(free, key=lambda h: abs(h[1] - y))
+                if len(free) > 1:
+                    free.remove(head)
+                taken[voice] = head
             symbol.image_coordinates = (float(head[0]), float(head[1]))
             moved += 1
     return moved
