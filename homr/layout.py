@@ -31,14 +31,29 @@ from homr.type_definitions import NDArray
 
 MIN_INK_CONTRAST = 40
 JOINED_SHARE_OF_ROWS = 0.95
+STAFF_SAMPLE_UNITS = 8
 
 
-def _ink(region: NDArray) -> NDArray:
+def _ink(region: NDArray, staff: NDArray | None = None) -> NDArray:
     """Mask (0/255) of what is printed in a piece of the page. The cut is nearer to the
-    paper than to the darkest ink, so that thin strokes a scanner turned grey still count."""
+    paper than to the darkest ink, so that thin strokes a scanner turned grey still count.
+
+    The paper is the median of the piece. Beside a thick bracket most of the piece is ink:
+    its median is the ink, nothing is darker, and the piece looked empty (Peters full score
+    of Haydn's Creation: 110 of 428 printed systems fell apart there, 26 Dec 2026). staff is
+    a piece of a staff next to it, which shows what paper and ink look like at this place of
+    the page (its lines are the ink): where the median of the piece is nearer to that ink
+    than to that paper, the cut is the middle between the two. A piece whose median is
+    paper is cut as before."""
     if region.size == 0:
         return np.zeros((1, 1), np.uint8)
     paper, darkest = float(np.median(region)), float(region.min())
+    if staff is not None and staff.size > 0:
+        staff_paper = float(np.percentile(staff, 95))
+        staff_ink = float(np.percentile(staff, 5))
+        middle = (staff_paper + staff_ink) / 2
+        if staff_paper - staff_ink >= MIN_INK_CONTRAST and paper < middle:
+            return (region < middle).astype(np.uint8) * 255
     if paper - darkest < MIN_INK_CONTRAST:  # nothing printed here
         return np.zeros(region.shape, np.uint8)
     return (region < paper - 0.3 * (paper - darkest)).astype(np.uint8) * 255
@@ -53,9 +68,11 @@ def are_joined(image: NDArray, upper: Staff, lower: Staff) -> bool:
         int(a.y[-1] + unit / 2) : int(b.y[0] - unit / 2),
         max(int(x - 1.5 * unit), 0) : int(x + 1.5 * unit),
     ]
+    # the upper staff from its left end on: paper and the ink of its lines at this place
+    staff = image[int(a.y[0]) : int(a.y[-1]) + 1, max(x, 0) : int(x + STAFF_SAMPLE_UNITS * unit)]
     if gap.ndim > 2:  # noqa: PLR2004
-        gap = gap.min(axis=2)
-    return gap.size > 0 and float(_ink(gap).any(axis=1).mean()) > JOINED_SHARE_OF_ROWS
+        gap, staff = gap.min(axis=2), staff.min(axis=2)
+    return gap.size > 0 and float(_ink(gap, staff).any(axis=1).mean()) > JOINED_SHARE_OF_ROWS
 
 
 def regroup_by_system_line(image: NDArray, systems: list[MultiStaff]) -> list[MultiStaff]:
