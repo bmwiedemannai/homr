@@ -35,6 +35,8 @@ STAFF_SAMPLE_UNITS = 8
 LOOK_LEFT_UNITS = 4
 LOOK_RIGHT_UNITS = 2
 MAX_LINE_UNITS = 3.5
+MAX_GAP_UNITS = 0.5
+MIN_LINE_UNITS = 0.5
 
 
 def _ink(region: NDArray) -> NDArray:
@@ -49,9 +51,9 @@ def _ink(region: NDArray) -> NDArray:
     return (region < paper - 0.3 * (paper - darkest)).astype(np.uint8) * 255
 
 
-def _thick_line_rows(wide: NDArray, core: tuple[int, int], staff: NDArray, widest: float) -> NDArray:
-    """Per row of the piece between two staffs: does a dark run cross it which is narrow
-    and has paper on both sides?
+def _dark(wide: NDArray, core: tuple[int, int], staff: NDArray) -> NDArray | None:
+    """What is dark in the piece between two staffs where its median is dark, or None
+    where the median is paper and _ink saw the piece right.
 
     Beside a thick bracket most of the piece is ink: its median is the ink, nothing is
     darker, and to _ink the piece looks empty (Peters full score of Haydn's Creation: 110
@@ -59,32 +61,79 @@ def _thick_line_rows(wide: NDArray, core: tuple[int, int], staff: NDArray, wides
     next to it, which shows what paper and ink look like at this place of the page (its
     lines are the ink); the cut is the middle between the two. wide is the piece with
     LOOK_LEFT_UNITS more of the page to its left and LOOK_RIGHT_UNITS to its right; the
-    piece itself is the columns core[0] to core[1].
-
-    Dark alone is no line: a shadow at the margin, the black border of a scan, a grey
-    block or an inverted page fill the piece too. A row counts only where a dark run
-    which touches the piece starts and stops inside wide, with paper on either side, and
-    is not wider than widest (bracket and line run together where a scan is coarse). A
-    piece that is dark without such a run says nothing."""
-    rows = np.zeros(wide.shape[0], bool)
+    piece itself is the columns core[0] to core[1]."""
     if staff.size == 0 or wide.shape[1] <= core[0]:
-        return rows
+        return None
     staff_paper = float(np.percentile(staff, 95))
     staff_ink = float(np.percentile(staff, 5))
     if staff_paper - staff_ink < MIN_INK_CONTRAST:
-        return rows
+        return None
     middle = (staff_paper + staff_ink) / 2
-    if float(np.median(wide[:, core[0] : core[1]])) >= middle:  # the median is paper: _ink saw it right
-        return rows
-    dark = np.zeros((wide.shape[0], wide.shape[1] + 2), bool)
-    dark[:, 1:-1] = wide < middle
-    for number, row in enumerate(dark):
-        starts = np.flatnonzero(~row[:-1] & row[1:])  # first column of a run, in wide
+    if float(np.median(wide[:, core[0] : core[1]])) >= middle:  # the median is paper
+        return None
+    return np.asarray(wide < middle)
+
+
+def _thick_line_rows(dark: NDArray, core: tuple[int, int], widest: float) -> NDArray:
+    """Per row of the piece between two staffs: does a dark run cross it which is narrow
+    and has paper on both sides?
+
+    Dark alone is no line: a shadow at the margin, the black border of a scan, a grey
+    block or an inverted page fill the piece too. A row counts only where a dark run
+    which touches the piece starts and stops inside dark, with paper on either side, and
+    is not wider than widest (bracket and line run together where a scan is coarse)."""
+    rows = np.zeros(dark.shape[0], bool)
+    padded = np.zeros((dark.shape[0], dark.shape[1] + 2), bool)
+    padded[:, 1:-1] = dark
+    for number, row in enumerate(padded):
+        starts = np.flatnonzero(~row[:-1] & row[1:])  # first column of a run
         stops = np.flatnonzero(row[:-1] & ~row[1:])  # one past its last column
-        inside = (starts > 0) & (stops < wide.shape[1])  # paper on either side
+        inside = (starts > 0) & (stops < dark.shape[1])  # paper on either side
         touches = (starts < core[1]) & (stops > core[0])
         rows[number] = bool((inside & touches & (stops - starts <= widest)).any())
     return rows
+
+
+def _thick_line_band(dark: NDArray, core: tuple[int, int], unit: float) -> bool:
+    """Do the rows of the piece between two staffs show one line, the same columns dark
+    from staff to staff?
+
+    A run in every row is not yet a line (review of 27 Dec 2026): where the edge of a
+    shadow crosses the cut, the grain of a photo leaves single dark pixels with a lighter
+    one on either side in nearly every row, and so do a dithered margin, hatching and a
+    halftone block. A line is upright: a column of it is dark in nearly all rows
+    (JOINED_SHARE_OF_ROWS, as for the rows), a column of the paper beside it in nearly
+    none. Columns of the line which lie no more than MAX_GAP_UNITS apart are one band:
+    the strokes of a bracket and the line (Peters: two strokes of 0.7 units and the line
+    of 0.25, with up to 0.3 units of white between them). The band is the line if
+
+    - it touches the piece and has at least MIN_LINE_UNITS of such columns: we only ask
+      because more than half of the piece is dark, and a bracket with its line has
+      twice that or more (0.9 to 2.0 units at 276 places of three prints),
+    - there is a column of paper on either side of it in what we see, and
+    - from paper to paper it is not wider than MAX_LINE_UNITS (1.2 to 2.7 units at
+      those places). A brace beside the bracket and the clefs of staffs which stand
+      close are neither line nor paper, so the paper need not be next to the band.
+
+    Grain, dither and halftone have no such columns, a shadow or a border has no paper to
+    its left, hatching is one band as wide as the hatching."""
+    share = dark.mean(axis=0)
+    line = np.flatnonzero(share > JOINED_SHARE_OF_ROWS)
+    paper = np.flatnonzero(share < 1 - JOINED_SHARE_OF_ROWS)
+    if line.size == 0:
+        return False
+    # the bands, as places in line: they end where more white follows than a band has
+    ends = np.flatnonzero(np.diff(line) > int(MAX_GAP_UNITS * unit) + 1)
+    firsts = np.concatenate(([0], ends + 1))
+    lasts = np.concatenate((ends, [line.size - 1]))
+    for first, last in zip(firsts, lasts, strict=True):
+        left, right = paper[paper < line[first]], paper[paper > line[last]]
+        if line[first] >= core[1] or line[last] < core[0] or left.size == 0 or right.size == 0:
+            continue
+        thick_enough = last - first + 1 >= MIN_LINE_UNITS * unit
+        if thick_enough and right[0] - left[-1] - 1 <= MAX_LINE_UNITS * unit:
+            return True
+    return False
 
 
 def are_joined(image: NDArray, upper: Staff, lower: Staff) -> bool:
@@ -109,8 +158,12 @@ def are_joined(image: NDArray, upper: Staff, lower: Staff) -> bool:
     if wide.ndim > 2:  # noqa: PLR2004
         wide, staff = wide.min(axis=2), staff.min(axis=2)
     core = (left - far_left, left - far_left + gap.shape[1])
-    rows = _thick_line_rows(wide, core, staff, MAX_LINE_UNITS * unit)
-    return float(rows.mean()) > JOINED_SHARE_OF_ROWS
+    dark = _dark(wide, core, staff)
+    if dark is None:
+        return False
+    rows = _thick_line_rows(dark, core, MAX_LINE_UNITS * unit)
+    # when in doubt not joined, as before: a run in the rows and one band in the columns
+    return float(rows.mean()) > JOINED_SHARE_OF_ROWS and _thick_line_band(dark, core, unit)
 
 
 def regroup_by_system_line(image: NDArray, systems: list[MultiStaff]) -> list[MultiStaff]:

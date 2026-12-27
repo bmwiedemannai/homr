@@ -1,5 +1,6 @@
 import unittest
 
+import cv2
 import numpy as np
 
 from homr.layout import _ink, are_joined, regroup_by_system_line
@@ -78,6 +79,63 @@ class TestSystemLineBesideABracket(unittest.TestCase):
         self.assertEqual([len(r.staffs) for r in regroup_by_system_line(image, staffs)], [2])
 
 
+    def test_bracket_strokes_with_white_between_them_join(self) -> None:
+        # Peters: two strokes of 0.7 units and the line, 0.1 to 0.2 units of white between
+        # them, the staffs found to start a unit left of the line
+        image = self.page(0, line=False)
+        for first, stop in ((92, 99), (101, 108), (109, 112)):
+            image[40:202, first:stop] = 20
+        self.assertTrue(are_joined(image, make_staff(50), make_staff(150)))
+
+    def test_bracket_with_a_brace_beside_it_joins(self) -> None:
+        # Breitkopf: bracket and line of one unit, a brace left of them which is neither
+        # upright nor paper, and paper only a unit further left
+        image = self.page(0, line=False)
+        image[40:202, 96:109] = 20
+        for row in range(40, 202):
+            lean = 80 + (row - 40) % 54 // 5
+            image[row, lean : lean + 5] = 20
+        self.assertTrue(are_joined(image, make_staff(50), make_staff(150)))
+
+    def pictures(self) -> dict[str, np.ndarray]:
+        past = self.page(0, line=False)
+        past[40:202, 96:118] = 20
+        weak = self.page(14, paper=120, ink=75)
+        return {"bracket": self.page(14), "weak": weak, "past the piece": past}
+
+    def joined(self, image: np.ndarray, grain: float = 0, seed: int = 0) -> bool:
+        if grain:
+            image = image + np.random.default_rng(seed).normal(0, grain, image.shape)
+        image = np.clip(image, 0, 255).astype(np.uint8)
+        return are_joined(image, make_staff(50), make_staff(150))
+
+    def test_brackets_join_in_a_grainy_picture(self) -> None:
+        for name, image in self.pictures().items():
+            for sigma in (3, 5):
+                for seed in range(5):
+                    self.assertTrue(self.joined(image, sigma, seed), (name, sigma, seed))
+
+    def test_brackets_join_in_a_blurred_picture(self) -> None:
+        for name, image in self.pictures().items():
+            if name == "weak":  # its staff lines, blurred, are below MIN_INK_CONTRAST
+                continue
+            for blur in (1, 2):
+                soft = cv2.GaussianBlur(image, (0, 0), blur)
+                self.assertTrue(self.joined(soft), (name, blur))
+                self.assertTrue(self.joined(soft, 3), (name, blur, "grain"))
+
+    def test_leaning_brackets_join(self) -> None:
+        # a page which lies a degree or two askew: the line leans by a pixel or two between
+        # the staffs
+        for name, image in self.pictures().items():
+            for degrees in (-2, -1, 1, 2):
+                turn = cv2.getRotationMatrix2D((100, 120), degrees, 1)
+                paper = int(image[0, 0])
+                askew = cv2.warpAffine(image, turn, (600, 300), borderValue=paper)
+                self.assertTrue(self.joined(askew), (name, degrees))
+                self.assertTrue(self.joined(askew, 3), (name, degrees, "grain"))
+
+
 class TestDarkIsNotALine(unittest.TestCase):
     """Two systems with no line between them stay two systems, whatever else is dark at
     their left end (review of 26 Dec 2026; photos of song books have all of these)."""
@@ -131,3 +189,53 @@ class TestDarkIsNotALine(unittest.TestCase):
         # the old rule: the median of the piece is its paper, the line is darker
         row = np.where(np.arange(600) < 140, 110, 230)
         self.assertTrue(self.joined(self.page(np.tile(row, (300, 1)), ink=15, line=True)))
+
+    def shadow(self, level: int, edge: int, ramp: int) -> np.ndarray:
+        """Shadow of a grey level up to the column edge, rising to the paper over ramp columns."""
+        xs = np.arange(600)
+        rise = level + (230 - level) * (xs - edge) / ramp
+        return np.tile(np.where(xs < edge, level, np.where(xs > edge + ramp, 230, rise)), (300, 1))
+
+    def test_grainy_shadow_edge(self) -> None:
+        # the edge of the shadow crosses the cut near the staff start: the grain leaves single
+        # dark pixels between lighter ones in nearly every row (review of 27 Dec 2026)
+        for seed in range(5):
+            grain = np.random.default_rng(seed).normal(0, 3, (300, 600))
+            self.assertFalse(self.joined(self.page(self.shadow(120, 118, 60) + grain)), seed)
+        shapes = ((60, 118, 200), (60, 125, 200), (60, 140, 120), (80, 118, 120), (80, 125, 120))
+        shapes += ((110, 125, 60), (120, 100, 22), (120, 100, 60), (120, 118, 60), (60, 104, 200))
+        for level, edge, ramp in shapes:
+            for sigma in (3, 5, 8):
+                for blur in (0, 1, 2):
+                    grain = np.random.default_rng(1).normal(0, 1, (300, 600))
+                    if blur:
+                        grain = cv2.GaussianBlur(grain, (0, 0), blur)
+                        grain /= grain.std()
+                    image = self.page(self.shadow(level, edge, ramp) + sigma * grain)
+                    self.assertFalse(self.joined(image), (level, edge, ramp, sigma, blur))
+
+    def test_dithered_margin(self) -> None:
+        # a 1-bit scan: the dark margin is black and white pixels
+        rng = np.random.default_rng(2)
+        for share in (0.55, 0.7, 0.9):
+            paper = np.full((300, 600), 230.0)
+            paper[:, :140] = np.where(rng.random((300, 140)) < share, 0, 255)
+            self.assertFalse(self.joined(self.page(paper)), share)
+
+    def test_hatching(self) -> None:
+        paper = np.full((300, 600), 230.0)
+        paper[:, :140] = np.where(np.arange(140) % 3 < 2, 0, 255)  # two of three columns black
+        self.assertFalse(self.joined(self.page(paper)))
+
+    def test_halftone_block_between_the_systems(self) -> None:
+        paper = np.full((300, 600), 230.0)
+        yy, xx = np.mgrid[0:50, 0:80]
+        paper[95:145, 60:140] = np.where((xx + yy) % 4 < 3, 30, 240)
+        self.assertFalse(self.joined(self.page(paper)))
+
+    def test_dithered_band_with_paper_on_both_sides(self) -> None:
+        # three units wide where a bracket would be: a run in every row, but no column of it
+        # is dark from staff to staff
+        paper = np.full((300, 600), 230.0)
+        paper[:, 88:118] = np.where(np.random.default_rng(3).random((300, 30)) < 0.7, 0, 255)
+        self.assertFalse(self.joined(self.page(paper)))
