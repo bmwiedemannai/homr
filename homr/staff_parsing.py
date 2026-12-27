@@ -12,7 +12,7 @@ from homr.model import MultiStaff, Staff
 from homr.point_mapping import PointMapping, chain, identity, undo_crop, undo_resize
 from homr.position_snap import snap_to_noteheads
 from homr.self_check import check_against_noteheads
-from homr.staff_of_head import move_notes_to_the_staff_of_their_head
+from homr.staff_of_head import move_notes_to_the_staff_of_their_head, staff_of_heads
 from homr.simple_logging import eprint
 from homr.staff_dewarping import StaffDewarping, dewarp_staff_image
 from homr.staff_parsing_tromr import parse_staff_tromr
@@ -261,7 +261,9 @@ def parse_staff_image(
     unit = math.hypot(b[0] - a[0], b[1] - a[1])
     moved = snap_to_noteheads(result, heads, unit)
     eprint("Snapped", moved, "note positions to noteheads on staff", index)
-    restaffed = move_notes_to_the_staff_of_their_head(result, heads, staff.get_notes())
+    restaffed = move_notes_to_the_staff_of_their_head(
+        result, heads, staff.get_notes(), staff_of_heads(staff)
+    )
     if restaffed:
         eprint("Moved", restaffed, "notes to the staff their notehead lies in on staff", index)
     check_against_noteheads(result, heads, staff.get_notes())
