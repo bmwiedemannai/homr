@@ -216,6 +216,8 @@ class ProcessingConfig:
     legacy_staffs: bool = False
     # --transformer: the weights of the transformer, see homr/transformer/weights.py
     transformer: str = weights.DEFAULT
+    # --clef-key-second: a second clef/key model, a clef is forced only where both read it
+    clef_key_second: str | None = None
 
 
 def process_image(
@@ -262,6 +264,9 @@ def process_image(
 
         octave_clef_image = None
         clef_key = None
+        clef_key_second = None
+        if config.clef_key_second and not config.clef_key_model:
+            eprint("--clef-key-second needs --clef-key-model: ignored")
         if config.octave_clefs or config.clef_key_model:
             # the 8 is small: look for it in the image as it came, not in the resized page
             gray_input = cv2.cvtColor(cv2.imread(image_path), cv2.COLOR_BGR2GRAY)
@@ -269,6 +274,8 @@ def process_image(
                 octave_clef_image = gray_input
             if config.clef_key_model:
                 clef_key = (clef_key_model.cached(config.clef_key_model), gray_input)
+                if config.clef_key_second:
+                    clef_key_second = clef_key_model.cached(config.clef_key_second)
 
         transformer_config = Config()
         transformer_config.use_gpu_inference = config.transformer_use_gpu
@@ -316,6 +323,7 @@ def process_image(
                     clef_key=clef_key,
                     carry_in=config.carry_in if number == 1 else None,  # noqa: B023
                     line_starts=section_starts,
+                    clef_key_second=clef_key_second,
                 )
 
             result_staffs = read_section(
@@ -636,6 +644,16 @@ def main() -> None:
         "(see homr/clef_key_model.py); the clef and key elements carry what it read.",
     )
     parser.add_argument(
+        "--clef-key-second",
+        default=None,
+        help="With --clef-key-model: a second ONNX model of the same kind (another training). "
+        "The first model's clef is forced, and its \"no clef\" continued, only where the "
+        "second model reads the same clef at that line start; else the transformer reads the "
+        "line's clef itself. The key signature stays the first model's. With --line-starts "
+        'the layout carries what the second model read ("read": "second") and where a clef '
+        'was withheld ("against_second").',
+    )
+    parser.add_argument(
         "--line-starts",
         action="store_true",
         help="With --write-layout and --clef-key-model: every staff of the layout says what "
@@ -787,6 +805,7 @@ def main() -> None:
         _read_carry_in(args.carry_in),
         args.legacy_staffs,
         args.transformer,
+        args.clef_key_second,
     )
 
     xml_generator_args = XmlGeneratorArguments(
