@@ -213,12 +213,15 @@ def describe(  # type: ignore[no-untyped-def]
     bar_lines: list[RotatedBoundingBox],
     to_input,
     line_starts: dict[int, dict[str, object]] | None = None,
+    page_width: dict[str, object] | None = None,
 ) -> dict[str, object]:
     """The layout in pixels of the image which was given to homr.
     line_starts (--line-starts): what every line starts with, by the id of its Staff
     (clef_key_model.line_start); each staff of the layout then has it as "start", a grand
     staff's two staffs each with their own reading, "from" as {"system", "staff"} of the
-    layout."""
+    layout.
+    page_width (--min-staff-space): for a page with tiny staffs, the width it was read at
+    first and in the end, the staff space at first and what decided the width."""
 
     def point(x: float, y: float) -> list[int]:
         px, py = to_input((float(x), float(y)))
@@ -282,7 +285,10 @@ def describe(  # type: ignore[no-untyped-def]
                     bars.append([*point(x, y - half), point(x, y + half)[1]])
             section_list[-1]["systems"].append(len(systems))  # type: ignore[attr-defined]
             systems.append({"staffs": staffs, "barlines": sorted(bars)})
-    return {"version": 1, "sections": section_list, "systems": systems}
+    result: dict[str, object] = {"version": 1, "sections": section_list, "systems": systems}
+    if page_width is not None:
+        result["page_width"] = page_width
+    return result
 
 
 def music_ink(predictions: InputPredictions) -> NDArray:

@@ -23,6 +23,10 @@ class Debug:
         # which was given to homr: kept for the ink mask which goes with the layout file
         self.music_ink: NDArray | None = None
         self.input_shape: tuple[int, int] | None = None
+        # width of the page in that image, before homr resized it
+        self.page_input_width = 0
+        # why and how wide the page was read again (--min-staff-space), for the layout file
+        self.page_width: dict[str, object] | None = None
         # what the segmentation marked as clefs, kept for the octave clefs
         self.clefs_keys: NDArray | None = None
         self.colors = [

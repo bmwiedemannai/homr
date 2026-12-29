@@ -29,7 +29,7 @@ from homr.brace_dot_detection import (
     prepare_brace_dot_image,
 )
 from homr.debug import Debug
-from homr.model import InputPredictions, MultiStaff
+from homr.model import InputPredictions, MultiStaff, Staff
 from homr.music_xml_generator import XmlGeneratorArguments, generate_xml
 from homr.noise_filtering import filter_predictions
 from homr.note_detection import add_notes_to_staffs, combine_noteheads_with_stems
@@ -37,7 +37,7 @@ from homr.onnx_providers import coreml_available, cuda_available, rocm_available
 from homr.pdf_utils import render_pdf_to_image
 from homr.point_mapping import PointMapping, chain, undo_crop, undo_resize
 from homr.relieur import process_concat
-from homr.resize import resize_image
+from homr.resize import PAGE_WIDTH, resize_image, wider_page
 from homr.segmentation.config import segnet_path_onnx, segnet_path_onnx_fp16
 from homr.segmentation.inference_segnet import extract
 from homr.simple_logging import eprint
@@ -117,10 +117,15 @@ def replace_extension(path: str, new_extension: str) -> str:
 
 
 def load_and_preprocess_predictions(
-    image_path: str, enable_debug: bool, enable_cache: bool, segnet_use_gpu: bool
+    image_path: str,
+    enable_debug: bool,
+    enable_cache: bool,
+    segnet_use_gpu: bool,
+    page_width: int = PAGE_WIDTH,
 ) -> tuple[InputPredictions, Debug, PointMapping]:
     """
     The returned mapping takes coordinates of the predictions back to the input image.
+    page_width: the width the page is resized to.
     """
     image = cv2.imread(image_path)
     if image is None:
@@ -130,7 +135,7 @@ def load_and_preprocess_predictions(
     input_shape = (image.shape[0], image.shape[1])
     image, crop_top_left = autocrop_with_offset(image)
     cropped_shape = image.shape
-    image = resize_image(image)
+    image = resize_image(image, page_width)
     preprocessed = color_adjust.apply_clahe(image)
     predictions = get_predictions(image, preprocessed, image_path, enable_cache, segnet_use_gpu)
     to_input_image = chain(
@@ -138,6 +143,7 @@ def load_and_preprocess_predictions(
     )
     debug = Debug(predictions.original, image_path, enable_debug)
     debug.input_shape = input_shape
+    debug.page_input_width = cropped_shape[1]
     debug.write_image("color_adjust", preprocessed)
 
     predictions = filter_predictions(predictions, debug)
@@ -218,6 +224,8 @@ class ProcessingConfig:
     transformer: str = weights.DEFAULT
     # --clef-key-second: a second clef/key model, a clef is forced only where both read it
     clef_key_second: str | None = None
+    # --min-staff-space: read a page again wider if its staffs are smaller than this (0: never)
+    min_staff_space: float = 0.0
 
 
 def process_image(
@@ -285,6 +293,10 @@ def process_image(
         transformer_config.alternative_margin = config.alternative_margin  # type: ignore[attr-defined]
         transformer_config.candidates = []  # type: ignore[attr-defined]
         transformer_config.legacy_staffs = config.legacy_staffs  # type: ignore[attr-defined]
+        # a wider page is reduced so much for a staff image that pixels would be skipped
+        transformer_config.reduce_by_area = (  # type: ignore[attr-defined]
+            debug.page_width is not None and image.shape[1] > PAGE_WIDTH
+        )
         weights.use(
             transformer_config.filepaths,
             config.transformer,
@@ -347,7 +359,12 @@ def process_image(
             layout.write(
                 replace_extension(image_path, ".layout.json"),
                 layout.describe(
-                    sections, section_files, debug.bar_lines, to_input_image, line_starts
+                    sections,
+                    section_files,
+                    debug.bar_lines,
+                    to_input_image,
+                    line_starts,
+                    debug.page_width,
                 ),
             )
             if debug.music_ink is not None and debug.input_shape is not None:
@@ -380,11 +397,52 @@ def process_image(
     return xml_file
 
 
+def _read_wider(
+    image_path: str,
+    config: ProcessingConfig,
+    debug: Debug,
+    staffs: list[Staff],
+    page: tuple[int, ...],
+) -> tuple[list[MultiStaff], NDArray, Debug, Future[str], int, PointMapping] | None:
+    """
+    With --min-staff-space: the staffs of a page with tiny staffs, found again on a wider
+    page. The segmentation finds only pieces of staffs whose lines are 5 pixels apart, and
+    the limits in pixels (e.g. the smallest clef in predict_symbols) do not fit them.
+    None: the page stays as it was read. debug.page_width says what was done and why.
+    """
+    space = float(np.median([staff.average_unit_size for staff in staffs]))
+    wider = wider_page(
+        space, config.min_staff_space, (page[0], page[1]), debug.page_input_width
+    )
+    if wider is None:
+        return None
+    width, reason = wider
+    report: dict[str, object] = {
+        "first": page[1], "width": width, "staff_space": round(space, 2), "reason": reason
+    }
+    eprint(f"Tiny staffs, {space:.2f} px between the lines: width {page[1]} -> {width} ({reason})")
+    if width > page[1]:
+        try:
+            result = detect_staffs_in_image(image_path, config, width)
+            result[2].page_width = report
+            return result
+        except Exception as e:
+            eprint("Nothing found on the wider page, keeping the first reading:", e)
+            report["width"], report["reason"] = page[1], "nothing found on the wider page"
+    debug.page_width = report
+    return None
+
+
 def detect_staffs_in_image(
-    image_path: str, config: ProcessingConfig
+    image_path: str, config: ProcessingConfig, page_width: int | None = None
 ) -> tuple[list[MultiStaff], NDArray, Debug, Future[str], int, PointMapping]:
+    """page_width: read the page at this width, without a look at the size of its staffs."""
     predictions, debug, to_input_image = load_and_preprocess_predictions(
-        image_path, config.enable_debug, config.enable_cache, config.segnet_use_gpu
+        image_path,
+        config.enable_debug,
+        config.enable_cache and page_width is None,  # the cache keeps one reading of a page
+        config.segnet_use_gpu,
+        page_width or PAGE_WIDTH,
     )
     symbols = predict_symbols(debug, predictions)
     debug.clefs_keys = predictions.clefs_keys
@@ -436,6 +494,10 @@ def detect_staffs_in_image(
     )
     if len(staffs) == 0:
         raise Exception("No staffs found")
+    if page_width is None and config.min_staff_space > 0:
+        wider = _read_wider(image_path, config, debug, staffs, predictions.staff.shape)
+        if wider is not None:
+            return wider
     if config.title_detection:
         title_future = detect_title(debug, staffs[0])
     else:
@@ -747,6 +809,17 @@ def main() -> None:
         + "page fails there instead). Only to reproduce older readings.",
     )
     parser.add_argument(
+        "--min-staff-space",
+        type=float,
+        default=0.0,
+        metavar="PIXELS",
+        help="Pages are read at a width of 1920 pixels. If the lines of the staffs found there "
+        + "are less than this many pixels apart (median of the page; 7.5 is a good limit), the "
+        + "staffs are searched again on a page so wide that they are about 10 pixels apart, "
+        + "not wider than the image and not above 24 million pixels. The layout file then "
+        + 'says so ("page_width"). 0 (default): never.',
+    )
+    parser.add_argument(
         "--transformer",
         default=weights.DEFAULT,
         choices=weights.names(),
@@ -806,6 +879,7 @@ def main() -> None:
         args.legacy_staffs,
         args.transformer,
         args.clef_key_second,
+        args.min_staff_space,
     )
 
     xml_generator_args = XmlGeneratorArguments(

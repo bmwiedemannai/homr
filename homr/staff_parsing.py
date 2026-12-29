@@ -128,11 +128,18 @@ def _calculate_region(staff: Staff, regions: StaffRegions) -> NDArray:
 
 
 def prepare_staff_image(
-    debug: Debug, index: int, staff: Staff, staff_image: NDArray, regions: StaffRegions
+    debug: Debug,
+    index: int,
+    staff: Staff,
+    staff_image: NDArray,
+    regions: StaffRegions,
+    reduce_by_area: bool = False,
 ) -> tuple[NDArray, Staff, PointMapping]:
     """
     Returns the staff image for the transformer, the staff in the coordinates of that image
     and a mapping from the coordinates of that image back to the coordinates of the page.
+    reduce_by_area: average the pixels when the page gets smaller, for a page wider than
+    usual (linear interpolation leaves out pixels below half the size).
     """
     region = _calculate_region(staff, regions)
     image_dimensions = get_tr_omr_canvas_size(
@@ -143,6 +150,7 @@ def prepare_staff_image(
     staff_image = cv2.resize(
         staff_image,
         (int(staff_image.shape[1] * scaling_factor), int(staff_image.shape[0] * scaling_factor)),
+        interpolation=cv2.INTER_AREA if reduce_by_area and scaling_factor < 1 else cv2.INTER_LINEAR,
     )
     undo_scaling = undo_resize(page_shape, staff_image.shape)
     region = np.round(region * scaling_factor)
@@ -244,7 +252,12 @@ def parse_staff_image(
             eprint("No image for staff", index, "region", [int(v) for v in region])
             return []
     staff_image, transformed_staff, staff_to_page = prepare_staff_image(
-        debug, index, staff, image, regions=regions
+        debug,
+        index,
+        staff,
+        image,
+        regions=regions,
+        reduce_by_area=getattr(config, "reduce_by_area", False),
     )
     eprint("Running TrOmr inference on staff image", index)
     result = parse_staff_tromr(
