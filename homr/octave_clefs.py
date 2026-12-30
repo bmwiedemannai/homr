@@ -17,11 +17,19 @@ word below the staff has the holes of an 8 as well, but paper around it.
 An 8 whose loops are broken in the print is not seen this way. Holes of the size of
 an 8's which make none are kept as a sign that something is there.
 
+Other ink than an 8's can have two such holes as well. Where staffs are close together the
+search reaches the staff below: the loop of its clef and its top line, or the sharps of its
+key. A blurred "3" of "3. Pos." has them, the "K" of "Kba.", or a natural beside a clef
+change. So an 8 which would lower notes is looked at again, see _stands_alone(): it is a
+narrow figure of its own below the clef, while a staff line, a bold letter or a word goes
+on beside it.
+What does not stand alone is doubted. It lowers nothing and counts as holes which make no 8.
+
 One look can still be wrong, so the lines of a part decide together: a part shows
 its clef at the start of every line. Clefs in a row which have the same sign form
 a run (a clef change within a line starts a new one), and the run is an octave
-clef if the 8 was seen at half or more of its clefs. What was seen is written next to
-the decision, see decide_voice().
+clef if the 8 was seen, beyond doubt, at half or more of its clefs. What was seen is
+written next to the decision, see decide_voice().
 """
 
 from dataclasses import dataclass
@@ -48,6 +56,11 @@ STACK_MAX = 1.1  # at most
 SLANT = 0.7  # and to the side at most this share of it: an italic 8 leans
 WALL_MAX = 0.6  # thickest stroke around a hole
 HANG_MAX = 0.5  # most paper between the 8 and the clef or staff it hangs from
+FIGURE_MAX = 1.6  # an 8 is at most this wide between the top and the bottom of its holes,
+BESIDE_MIN = 1.3  # with nothing this close to its right: "3. Pos." goes on
+BESIDE_HIGH = 0.2  # which is at least this high, a speck of dirt is not
+ASIDE_MAX = 1.0  # and it is at most this far to the side of the middle of the clef
+LINE_HALF = 0.25  # what is this close to the bottom line of the staff is the line's
 SEARCH_LEFT = 2.5  # the search region around the middle of the clef,
 SEARCH_RIGHT = 2.5
 SEARCH_BELOW = 5.0  # below the bottom line,
@@ -60,6 +73,9 @@ CLEF_GAP = 0.3  # a gap in it which is none,
 CLEF_HALF = 1.3  # and from its left edge to its middle
 
 
+_Hole = tuple[int, int, int, int]  # x, y, width, height
+
+
 @dataclass
 class ClefFinding:
     """What was seen below one clef."""
@@ -68,6 +84,7 @@ class ClefFinding:
     at_start: bool  # the clef at the start of a line, not a change within it
     eight: bool  # an 8
     near: bool  # holes of the size of an 8's which are no 8
+    doubted: bool = False  # what looks like an 8 does not stand alone
 
 
 def _staff_name(symbol: EncodedSymbol) -> str:
@@ -110,14 +127,53 @@ def _most(results: list[bool]) -> bool:
     return 2 * sum(results) > len(results)
 
 
-def find_eight(region: NDArray, unit: float) -> tuple[bool, bool]:
+def _stands_alone(
+    ink: NDArray, upper: _Hole, lower: _Hole, unit: float, clef: tuple[float, float] | None
+) -> bool:
     """
-    Looks for an 8 in a piece of the page, `unit` is the distance of two staff lines.
-    Returns if there is one, and if there are holes of its size which make none.
+    Is the ink around two holes a figure of its own? Between the top of the upper and the
+    bottom of the lower hole it is as narrow as an 8, and nothing follows it on the right.
+    The clef or its tail may touch it from above. `clef` is the column of the clef's middle,
+    which an 8 stands below, and the row of the staff's own bottom line, which crosses the 8
+    below a bass clef.
+    """
+    if clef is not None and abs(upper[0] + upper[2] / 2 - clef[0]) > ASIDE_MAX * unit:
+        return False
+    top = max(upper[1] - 1, 0)
+    band = ink[top : lower[1] + lower[3] + 1].astype(np.uint8)
+    if clef is not None:
+        first = int(clef[1] - LINE_HALF * unit) - top
+        last = int(clef[1] + LINE_HALF * unit) - top
+        band[max(first, 0) : max(last + 1, 0)] = 0
+    left = min(upper[0], lower[0])
+    right = max(upper[0] + upper[2], lower[0] + lower[2])
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(band, connectivity=8)
+    own = set(np.unique(labels[:, max(left - 2, 0) : right + 2]).tolist()) - {0}
+    if not own:
+        return False
+    left = min(int(stats[label][0]) for label in own)
+    right = max(int(stats[label][0] + stats[label][2]) for label in own)
+    if right - left > FIGURE_MAX * unit:
+        return False
+    return not any(
+        0 <= x - right < BESIDE_MIN * unit and h >= BESIDE_HIGH * unit
+        for label, (x, _, _, h, _) in enumerate(stats.tolist())
+        if label != 0 and label not in own
+    )
+
+
+def find_eight(
+    region: NDArray, unit: float, clef: tuple[float, float] | None = None
+) -> tuple[bool, bool, bool]:
+    """
+    Looks for an 8 in a piece of the page, `unit` is the distance of two staff lines and
+    `clef` the column of the clef's middle and the row of the staff's bottom line in it.
+    Returns if there is one, if there are holes of its size which make none, and if the
+    8 is to be doubted because its ink does not stand alone.
     """
     ink = _ink(region) > 0
     if not ink.any():
-        return False, False
+        return False, False, False
     count, labels, stats, _ = cv2.connectedComponentsWithStats(
         (~ink).astype(np.uint8), connectivity=4
     )
@@ -138,7 +194,7 @@ def find_eight(region: NDArray, unit: float) -> tuple[bool, bool]:
     ink = ink | np.isin(labels, speck_labels)  # too small to be a hole of an 8
     wall = WALL_MAX * unit
     hanging = _hanging(ink, unit)
-    eight = False
+    eight = alone = False
     for ax, ay, aw, ah in holes:
         for bx, by, bw, bh in holes:
             down = (by + bh / 2) - (ay + ah / 2)
@@ -165,8 +221,10 @@ def find_eight(region: NDArray, unit: float) -> tuple[bool, bool]:
             )
             # the stroke below the upper hole is part of the 8
             stroke = hanging[min(ay + ah, height - 1), ax : ax + aw]
-            eight = eight or (all(closed) and bool(stroke.any()))
-    return eight, len(holes) > 0 and not eight
+            if all(closed) and stroke.any():
+                eight = True
+                alone = alone or _stands_alone(ink, (ax, ay, aw, ah), (bx, by, bw, bh), unit, clef)
+    return eight, len(holes) > 0 and not eight, eight and not alone
 
 
 def _find_clef(clef_map: NDArray | None, x: float, lines: list[float], unit: float) -> float:
@@ -250,14 +308,20 @@ def examine_line(
         if first == 0 and len(point.y) > LINES_PER_STAFF:
             # the staff below belongs to someone else
             bottom = min(bottom, float(point.y[LINES_PER_STAFF]) - unit)
+        first_row = max(int(y_offset + y_scale * top), 0)
+        first_column = max(int(x_offset + x_scale * (x - SEARCH_LEFT * unit)), 0)
         region = image[
-            max(int(y_offset + y_scale * top), 0) : max(int(y_offset + y_scale * bottom), 0),
-            max(int(x_offset + x_scale * (x - SEARCH_LEFT * unit)), 0) : max(
-                int(x_offset + x_scale * (x + SEARCH_RIGHT * unit)), 0
-            ),
+            first_row : max(int(y_offset + y_scale * bottom), 0),
+            first_column : max(int(x_offset + x_scale * (x + SEARCH_RIGHT * unit)), 0),
         ]
-        eight, near = find_eight(region, unit * y_scale) if region.size > 0 else (False, False)
-        findings.append(ClefFinding(symbol, not change, eight, near))
+        eight = near = doubted = False
+        if region.size > 0:
+            clef = (
+                x_offset + x_scale * x - first_column,
+                y_offset + y_scale * lines[4] - first_row,
+            )
+            eight, near, doubted = find_eight(region, unit * y_scale, clef)
+        findings.append(ClefFinding(symbol, not change, eight, near, doubted))
     return findings
 
 
@@ -280,7 +344,8 @@ def decide_voice(lines: list[tuple[list[EncodedSymbol], list[ClefFinding]]]) -> 
     Every clef which was looked at gets octave_change (-1 or 0) and in its check:
     "octave" (the same), "seen" ("2/3": the 8 was seen at 2 of the 3 clefs which
     decided together) and "near" (at how many of them there were holes of the size of
-    an 8's which make none).
+    an 8's which make none). Doubts matter only where the run would be an octave clef:
+    there an 8 which is doubted is not "seen" but "near".
     """
     for name in ("upper", "lower"):
         runs: list[list[ClefFinding]] = []
@@ -295,12 +360,16 @@ def decide_voice(lines: list[tuple[list[EncodedSymbol], list[ClefFinding]]]) -> 
                     runs.append([finding])
         for run in runs:
             seen = sum(finding.eight for finding in run)
+            near = sum(finding.near for finding in run)
+            if 2 * seen >= len(run):
+                doubted = sum(finding.doubted for finding in run)
+                seen, near = seen - doubted, near + doubted
             octave = -1 if 2 * seen >= len(run) and seen > 0 else 0
             for finding in run:
                 finding.symbol.octave_change = octave
                 finding.symbol.check["octave"] = octave
                 finding.symbol.check["seen"] = f"{seen}/{len(run)}"
-                finding.symbol.check["near"] = sum(finding.near for finding in run)
+                finding.symbol.check["near"] = near
         lowered = False
         for symbols, _ in lines:
             for symbol in symbols:
