@@ -52,7 +52,7 @@ This reflects our reading of the sources and may be incomplete or out of date. T
 ### Scans behind the clef and key model
 
 - Bach, Christmas Oratorio: Bach-Gesellschaft score (#735066), Breitkopf vocal score (#19995) and parts (#56511, #56513, #56516 to #56520), vocal scores by Wilsing (#91281) and Choudens (#91283), Sinfonia arranged by Franz (#333160)
-- Haydn, Die Schöpfung: Breitkopf score (#777745), choir parts (#777747 to #777750) and orchestral parts (#51874 to #51886, #28012), Peters score (#834036)
+- Haydn, Die Schöpfung: Breitkopf score (#777745), choir parts (#777747 to #777750) and orchestral parts (#51874 to #51886, #28012), Peters score (#834036, without the page in `tests/data`)
 - Mozart, Requiem: Breitkopf 1812 (#26746)
 - Dvořák, Stabat Mater: Novello (#240501), Simrock vocal score (#05207) and score (#716731)
 - Handel, Messiah: Novello (#162689), Peters (#163839), Litolff (#127539)
