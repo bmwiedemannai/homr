@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented here.
 
+## [Unreleased]
+
+### Added
+
+- `--clef-key-model` reads the clef and key signature of every line with a separate small model first.
+
 ## [1.0.0]
 
 ### Added

@@ -35,6 +35,11 @@ The easiest way to get started is using `uvx` (`uv` must be installed). Select a
 - Run the program using `poetry run homr <image>`
 - The resulting MusicXML file will be saved in the same directory as the input image
 
+## Old prints with C clefs
+
+If homr misreads clefs or key signatures, try `--clef-key-model`. A separate small model then reads the clef and key of
+every line first. It can help with old prints which use C clefs. It's not for handwritten scores.
+
 ## Run on multiple images
 - Just add your image to the command, for example: `poetry run homr <image_1> <image_2>`
 - This produces one file named `merged_image_1.musicxml`
@@ -117,7 +122,7 @@ Please open a [GitHub issue](https://github.com/liebharc/homr/issues) instead of
 
 - The code in `homr/` is licensed under [AGPL-3.0](LICENSE) with an [additional permission](LICENSE_EXCEPTION.md) that lets closed source apps use it.
 - The training code in `training/` and all other code is licensed under [AGPL-3.0](LICENSE) only.
-- The model weights are licensed under [CC BY-SA 4.0](LICENSE_WEIGHTS.md).
+- The model weights are licensed under [CC BY-SA 4.0](LICENSE_WEIGHTS.md), except for the optional clef and key model, which is CC0 1.0.
 
 For commercial use and the licenses of the training data behind the model weights, see [LICENSE_FAQ.md](LICENSE_FAQ.md).
 

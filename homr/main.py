@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
-from homr import color_adjust, download_utils
+from homr import clef_key_model, color_adjust, download_utils
 from homr.autocrop import autocrop_with_offset
 from homr.bar_line_detection import (
     add_bar_lines_to_staffs,
@@ -192,6 +192,7 @@ class ProcessingConfig:
     # Only helps across many images (slow one-time MLProgram compile).
     coreml_encoder: bool
     title_detection: bool
+    use_clef_key_model: bool = False
 
 
 def process_image(
@@ -246,6 +247,9 @@ def read_page(image_path: str, config: ProcessingConfig) -> tuple[list[list[Enco
             selected_staff=config.selected_staff,
             config=transformer_config,
             page_to_input_image=to_input_image,
+            clef_key_reader=(
+                clef_key_model.ClefKeyReader(image_path) if config.use_clef_key_model else None
+            ),
         )
 
         if not config.read_staff_positions:
@@ -567,6 +571,12 @@ def main() -> None:
     parser.add_argument(
         "--no-title", action="store_true", help="Don't detect title for faster inference"
     )
+    parser.add_argument(
+        "--clef-key-model",
+        action="store_true",
+        help="Read the clef and key signature of every line with a separate small model first. "
+        "Can help with old prints which use C clefs. Not for handwritten scores.",
+    )
 
     args = parser.parse_args()
 
@@ -585,6 +595,9 @@ def main() -> None:
     coreml_encoder = args.coreml_encoder and not transformer_use_gpu and coreml_available()
 
     download_weights(segnet_use_gpu, transformer_use_gpu, coreml_encoder)
+    if args.clef_key_model and not os.path.exists(clef_key_model.model_path):
+        eprint("Downloading the clef/key model")
+        clef_key_model.download_model()
 
     if not args.no_title:
         download_ocr_weights()
@@ -603,6 +616,7 @@ def main() -> None:
         segnet_use_gpu,
         coreml_encoder,
         not args.no_title,
+        args.clef_key_model,
     )
 
     xml_generator_args = XmlGeneratorArguments(

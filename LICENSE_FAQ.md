@@ -33,7 +33,7 @@ AGPL adds no restrictions to commercial use. Dataset licenses also need to be ev
 
 ## Model weights
 
-The weights are licensed under [CC BY-SA 4.0](LICENSE_WEIGHTS.md). You may ship the unchanged weights in a closed source app, with credit. If you share fine-tuned weights, share them under CC BY-SA 4.0. However, the license can't grant more rights than the training data allows. Whether a dataset's license carries over to the weights trained on it is an open legal question.
+The weights are licensed under [CC BY-SA 4.0](LICENSE_WEIGHTS.md), except for the clef and key model (`ck8.onnx`), which is CC0 1.0. You may ship the unchanged CC BY-SA weights in a closed source app, with credit. If you share fine-tuned versions of them, share them under CC BY-SA 4.0. However, the license can't grant more rights than the training data allows. Whether a dataset's license carries over to the weights trained on it is an open legal question.
 
 | Model | Training data | License as stated by the source (checked October and November 2026) | Where it's stated |
 |---|---|---|---|
@@ -43,9 +43,21 @@ The weights are licensed under [CC BY-SA 4.0](LICENSE_WEIGHTS.md). You may ship 
 | | GrandStaff, downloaded from [grfia](https://sites.google.com/view/multiscore-project/datasets) | Not stated at the download source; MIT for the [copy on Hugging Face](https://huggingface.co/datasets/PRAIG/grandstaff) | Hugging Face metadata |
 | | [PDMX](https://zenodo.org/records/15571083), `no_license_conflict` subset | CC BY 4.0 for the dataset; the subset contains scores whose MuseScore metadata consistently marks them as public domain | Zenodo record |
 | | [homr-photo-pages](https://github.com/slobaspeed/homr-photo-pages), `photos/train/` (phone photos of paper; the printed music is erased and replaced by Lieder songs). Built with [UVDoc](https://github.com/tanguymagne/UVDoc) (MIT) | CC BY-SA 4.0 | README |
+| Clef and key model (`ck8.onnx`) | 84,230 synthetic line starts, drawn with LilyPond and its fonts or with OFL music fonts | CC0 | Made for this model |
+| | 15,683 line starts from scans on [IMSLP](https://imslp.org), see [below](#scans-behind-the-clef-and-key-model) | Public domain (checked December 2026) | IMSLP file pages |
 | Pretrained starting weights | ImageNet backbones: `convnext_tiny` from timm (transformer), `resnet18` from segmentation_models.pytorch (segmentation) | ImageNet's terms allow non-commercial research use; whether they carry over to weights trained from these backbones is open | ImageNet terms of access |
 
 This reflects our reading of the sources and may be incomplete or out of date. The licenses of the underlying music can differ from those of the datasets. Check the sources yourself.
+
+### Scans behind the clef and key model
+
+- Bach, Christmas Oratorio: Bach-Gesellschaft score (#735066), Breitkopf vocal score (#19995) and parts (#56511, #56513, #56516 to #56520), vocal scores by Wilsing (#91281) and Choudens (#91283), Sinfonia arranged by Franz (#333160)
+- Haydn, Die Schöpfung: Breitkopf score (#777745), choir parts (#777747 to #777750) and orchestral parts (#51874 to #51886, #28012), Peters score (#834036)
+- Mozart, Requiem: Breitkopf 1812 (#26746)
+- Dvořák, Stabat Mater: Novello (#240501), Simrock vocal score (#05207) and score (#716731)
+- Handel, Messiah: Novello (#162689), Peters (#163839), Litolff (#127539)
+- Verdi, Requiem: Escudier (#254034)
+- Fauré, Requiem: score (#30151) and vocal score (#25751)
 
 ## Title detection
 

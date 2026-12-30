@@ -5,7 +5,9 @@ The homr model weights are licensed under the
 (CC BY-SA 4.0).
 
 This covers the weight files that `homr --init` downloads, in every format we
-publish (PyTorch, ONNX, fp16).
+publish (PyTorch, ONNX, fp16). The only exception is the optional clef and key
+model (`ck8.onnx`, option `--clef-key-model`), which is
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
 
 ## Attribution
 

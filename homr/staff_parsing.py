@@ -5,6 +5,7 @@ import cv2
 import numpy as np
 
 from homr import constants
+from homr.clef_key_model import ClefKeyReader
 from homr.debug import Debug
 from homr.image_utils import crop_image_and_return_new_top
 from homr.model import MultiStaff, Staff
@@ -16,6 +17,7 @@ from homr.staff_parsing_tromr import parse_staff_tromr
 from homr.staff_regions import StaffRegions
 from homr.system_repair import _layout
 from homr.transformer.configs import Config, default_config
+from homr.transformer.decoder_inference import StaffPrefix
 from homr.transformer.vocabulary import EncodedSymbol, remove_duplicated_symbols
 from homr.triplet_restoration import restore_unmarked_triplets
 from homr.type_definitions import NDArray
@@ -236,12 +238,15 @@ def parse_staff_image(
     regions: StaffRegions,
     config: Config,
     page_to_input_image: PointMapping = identity,
+    prefix: StaffPrefix | None = None,
 ) -> list[EncodedSymbol]:
     staff_image, transformed_staff, staff_to_page = prepare_staff_image(
         debug, index, staff, image, regions=regions
     )
     eprint("Running TrOmr inference on staff image", index)
-    result = parse_staff_tromr(staff_image=staff_image, staff=transformed_staff, config=config)
+    result = parse_staff_tromr(
+        staff_image=staff_image, staff=transformed_staff, config=config, prefix=prefix
+    )
     result = read_numbers(staff_image, result, transformed_staff)
     for symbol in result:
         center = _get_symbol_center(symbol)
@@ -358,6 +363,7 @@ def parse_staffs(
     config: Config,
     selected_staff: int = -1,
     page_to_input_image: PointMapping = identity,
+    clef_key_reader: ClefKeyReader | None = None,
 ) -> list[list[EncodedSymbol]]:
     """
     Dewarps each staff and then runs it through an algorithm which extracts
@@ -365,6 +371,8 @@ def parse_staffs(
 
     page_to_input_image maps the coordinates of image back to the image the user provided,
     it's used to fill EncodedSymbol.image_coordinates.
+
+    clef_key_reader reads the clef and key of every line before the transformer does.
     """
     parts = [tuple(range(len(row.staffs))) for row in staffs]
     if len({len(staff.staffs) for staff in staffs}) > 1:
@@ -393,8 +401,11 @@ def parse_staffs(
                 i += 1
                 continue
             staff = row.staffs[parts[staff_index].index(voice)]
+            prefix = None
+            if clef_key_reader is not None:
+                prefix = clef_key_reader.prefix(staff, page_to_input_image)
             result_staff = parse_staff_image(
-                debug, i, staff, image, regions, config, page_to_input_image
+                debug, i, staff, image, regions, config, page_to_input_image, prefix
             )
             i += 1
             if len(result_staff) == 0:
