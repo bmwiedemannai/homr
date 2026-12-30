@@ -97,7 +97,7 @@ class TestOctaveClefs(unittest.TestCase):
         self.assertEqual(find_eight(image, UNIT, (50, 4)), (True, False, True))
 
     def test_a_blurred_number_before_a_word_is_doubted(self) -> None:
-        """"3. Pos." below the staff in a full score, the 3 closed by the print."""
+        """A "3. Pos." below the staff in a full score, the 3 closed by the print."""
         image = _paper()
         cv2.line(image, (40, 3), (40, 25), 0, 2)
         _draw_eight(image, 40, 30)
